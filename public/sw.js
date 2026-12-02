@@ -150,7 +150,7 @@
  *   >>>  VERSION  <<<
  */
 
-const VERSION = 'tasktick-v77';
+const VERSION = 'tasktick-v78';
 
 const PRECACHE_CACHE = `precache-${VERSION}`;
 const RUNTIME_CACHE = `runtime-${VERSION}`;
@@ -690,9 +690,19 @@ async function navigationNetworkFirst(event) {
      */
     if (cache) {
       const cachedDocument = await cache.match(key);
-      if (cachedDocument) {
+      if (isDocumentBody(cachedDocument)) {
         if (typeof event.waitUntil === 'function') event.waitUntil(storeDocument(cache, key, network));
         return cachedDocument;
+      }
+      if (cachedDocument) {
+        /*
+         * This session's cache holds something that is not a page at a page's
+         * URL — a route payload stored here by a worker older than
+         * `sessionReadKey`. Serving it paints serialized flight data, so it is
+         * dropped instead, and the navigation carries on to the branches below
+         * as if nothing had been cached.
+         */
+        if (typeof event.waitUntil === 'function') event.waitUntil(cache.delete(key));
       }
 
       /*
@@ -718,7 +728,7 @@ async function navigationNetworkFirst(event) {
        */
       const precache = await caches.open(PRECACHE_CACHE);
       const precachedDocument = await precache.match(key);
-      if (precachedDocument) {
+      if (isDocumentBody(precachedDocument)) {
         if (typeof event.waitUntil === 'function') event.waitUntil(storeDocument(cache, key, network));
         return precachedDocument;
       }
@@ -739,10 +749,14 @@ async function navigationNetworkFirst(event) {
        */
       const requestedPath = new URL(request.url).pathname;
       if (PRIMARY_ROUTES.includes(requestedPath)) {
-        const samepath = (await cache.keys()).find((stored) => new URL(stored.url).pathname === requestedPath);
+        const samepath = (await cache.keys()).find((stored) => {
+          const url = new URL(stored.url);
+          /* A payload is not a document, whatever path it is filed under. */
+          return url.pathname === requestedPath && !url.searchParams.has('_rsc');
+        });
         if (samepath) {
           const sibling = await cache.match(samepath);
-          if (sibling) {
+          if (isDocumentBody(sibling)) {
             if (typeof event.waitUntil === 'function') event.waitUntil(storeDocument(cache, key, network));
             return sibling;
           }
@@ -980,6 +994,44 @@ function isRoutePayloadRequest(request, url) {
 }
 
 /**
+ * The cache key a session read is stored under.
+ *
+ * An API read keys on its URL alone (see the note at the call site: the cache is
+ * per session, so the cookie must not be part of the key).
+ *
+ * A route payload needs one more rule, and it is the difference between a cold
+ * start that paints the app and one that paints `1:"$Sreact.fragment"` in
+ * monospace. Not every flight request carries `_rsc`: `router.refresh()` and the
+ * first client-side navigation ask for the plain URL with an `RSC: 1` header, so
+ * their URL is exactly the URL of the DOCUMENT for the same route. Stored under
+ * that key, the payload sits where the next navigation looks for HTML, and
+ * `navigationNetworkFirst` — cache-first by exact URL, deliberately — hands React
+ * the serialized flight tree. The key therefore always names the payload, even
+ * when the request did not: `_rsc=flight` is a fixed marker, because such a
+ * request has no state hash to key on. Payloads keep working offline exactly as
+ * they did; they simply stop competing with documents for a key.
+ */
+function sessionReadKey(request, url) {
+  if (!isRoutePayloadRequest(request, url)) return new Request(request.url, { method: 'GET' });
+  const key = new URL(url.href);
+  if (!key.searchParams.has('_rsc')) key.searchParams.set('_rsc', 'flight');
+  return new Request(key.href, { method: 'GET' });
+}
+
+/**
+ * Whether a stored body is a document a navigation can be answered with.
+ *
+ * The counterpart of `sessionReadKey` for caches written by an older worker,
+ * and a guard against the same class of mistake anywhere else: a body that is
+ * not HTML is data, not a page, and answering a navigation with it paints the
+ * data.
+ */
+function isDocumentBody(response) {
+  if (!response) return false;
+  return (response.headers.get('Content-Type') || '').includes('text/html');
+}
+
+/**
  * A read of this session's data: `/api/**` and route payloads.
  *
  * Three outcomes, in the order they are considered:
@@ -1045,7 +1097,7 @@ async function sessionRead(request, event) {
    * for every read in this session's cache, which is sound precisely because the
    * cache itself belongs to one session.
    */
-  const key = new Request(request.url, { method: 'GET' });
+  const key = sessionReadKey(request, url);
   const cached = await cache.match(key);
   /** Whether this read insists on the origin's answer; see `FRESH_READ_HEADER`. */
   const wantsFresh = request.headers.get(FRESH_READ_HEADER) === '1';

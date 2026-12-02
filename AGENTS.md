@@ -33,7 +33,7 @@ you write code rather than after.
 | No arbitrary spacing values; no static spacing in an inline `style` | `node scripts/check-spacing.mjs` | Four layout tokens: `p-card`, `px-gutter`, `gap-stack`, `px-row`. Computed values — a colour, SVG geometry, a measured px — are fine. |
 | SQLite and Postgres schemas stay identical | `tests/schema-parity.test.ts` | Add a table to **both** `schema.sqlite.ts` and `schema.pg.ts`, plus a migration for each dialect and the meta snapshot. |
 | Sub-agents must not commit, tag or push | git hooks | Enforced mechanically. See §7. |
-| `public/sw.js` `VERSION` bumps on **every** deploy that changes a precached file | `npm run verify:sw` (CI runs it with `fetch-depth: 0`) | Not "when its behaviour changes" — a byte-identical worker is never installed, so existing clients stay pinned to the old shell *and* the old chunks. Currently `tasktick-v54`. |
+| `public/sw.js` `VERSION` bumps on **every** deploy that changes a precached file | `npm run verify:sw` (CI runs it with `fetch-depth: 0`) | Not "when its behaviour changes" — a byte-identical worker is never installed, so existing clients stay pinned to the old shell *and* the old chunks. Currently `tasktick-v78`. |
 | The Home Assistant integration lives at `custom_components/tasktick/` in the repository root | `integrations/home-assistant/tests/test_build_zip.py` | HACS reads an integration from exactly `ROOT/custom_components/<domain>/` and nowhere else: from any other directory it answers an install attempt with "Repository structure … is not compliant". The release archive is the opposite shape — HACS unpacks `tasktick.zip` into `config/custom_components/tasktick/` without stripping a prefix, so the archive carries `manifest.json` and the rest at *its* root; nesting `custom_components/tasktick/` inside it installs cleanly and leaves nothing to add. Its tests, the archive builder and its README stay under `integrations/home-assistant/`. |
 
 `src/components/ui/**` (shadcn) and `src/components/godui/**` (vendored) are
@@ -169,6 +169,15 @@ byte.
   `event.waitUntil`. This was shipped once as "online tab switches feel slow".
 - **Caching is per session**, in a cache named by an opaque hash of `session.id`,
   deleted on sign-out, with a document valid only at its own URL. Deliberate.
+- **A route payload shares its URL with its own document, and must never be
+  stored under it.** `router.refresh()` and the first client-side navigation ask
+  for the plain URL with an `RSC: 1` header and no `_rsc` parameter, so keying a
+  session read by URL alone put a `text/x-component` body where the next
+  navigation looks for HTML — the app then painted `1:"$Sreact.fragment"` in
+  monospace (`sessionReadKey` in `public/sw.js` appends `_rsc=flight` when the
+  request did not name a payload). The other half is
+  `isDocumentBody`: a navigation may only ever be answered with `text/html`, and
+  an entry that is not gets dropped. `tests/pwa-sw.test.ts` pins both.
 - **`/` is a redirect route and redirects are never cached** — so an offline cold
   start of the installed app (whose `start_url` is `/`) has no document to serve.
   The worker maps `/` to the landing route to keep the exact-URL rule intact.

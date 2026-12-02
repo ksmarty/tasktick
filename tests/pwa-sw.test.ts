@@ -368,9 +368,15 @@ async function installedHarness(): Promise<Harness> {
 }
 
 /** Create-or-extend a named cache with canned entries. */
-function seedCache(harness: Harness, name: string, entries: Record<string, string>): void {
+function seedCache(
+  harness: Harness,
+  name: string,
+  entries: Record<string, string | FakeResponse>,
+): void {
   const cache = harness.caches.get(name) ?? new Map<string, FakeResponse>();
-  for (const [url, body] of Object.entries(entries)) cache.set(url, new FakeResponse(body));
+  for (const [url, body] of Object.entries(entries)) {
+    cache.set(url, typeof body === 'string' ? new FakeResponse(body) : body);
+  }
   harness.caches.set(name, cache);
 }
 
@@ -747,9 +753,15 @@ describe('route payloads, so a tab tap works offline', () => {
     // `_rsc` only.
     await harness.get(PAYLOAD, () => rsc('flight-payload'));
     expect(harness.caches.get(API_CACHE)!.get(PAYLOAD)?.body).toBe('flight-payload');
-    // The `RSC: 1` header only, with no `_rsc` parameter on the URL.
+    // The `RSC: 1` header only, with no `_rsc` parameter on the URL. The body is
+    // still a payload, so it is filed under the payload's own key — never under
+    // `/habits`, which is the URL the document for that route occupies. See the
+    // "a payload is never filed where its document lives" tests below.
     await harness.get(`${ORIGIN}/habits`, () => rsc('habits-payload'), { headers: { RSC: '1' } });
-    expect(harness.caches.get(API_CACHE)!.get(`${ORIGIN}/habits`)?.body).toBe('habits-payload');
+    expect(harness.caches.get(API_CACHE)!.get(`${ORIGIN}/habits?_rsc=flight`)?.body).toBe(
+      'habits-payload',
+    );
+    expect(harness.caches.get(API_CACHE)!.get(`${ORIGIN}/habits`)).toBeUndefined();
   });
 
   it('serves a payload from cache when the network is gone', async () => {
@@ -786,6 +798,95 @@ describe('route payloads, so a tab tap works offline', () => {
     await announce(harness, 's1');
     await harness.get(PAYLOAD, () => json('{"ok":false}', 500));
     expect(harness.writes).toEqual([]);
+  });
+});
+
+/*
+ * A route payload and a document are the same URL to the Cache API, and one of
+ * them is a page while the other is React's serialized tree. A payload stored
+ * where its document lives is the bug behind "sometimes when I open the app I
+ * get the flight data": the navigation is cache-first by exact URL, so it finds
+ * the payload and hands it to the parser as HTML. These tests pin the two halves
+ * of the fix — the key a payload is filed under, and the guard on what a
+ * navigation may be answered with.
+ */
+describe('a payload is never filed where its document lives', () => {
+  const flight = (body: string) =>
+    new FakeResponse(body, { headers: { 'Content-Type': 'text/x-component' } });
+
+  it('files a header-only payload under a key of its own', async () => {
+    const harness = createHarness();
+    await announce(harness, 's1');
+
+    await harness.get(`${ORIGIN}/habits`, () => flight('habits-payload'), {
+      headers: { RSC: '1' },
+    });
+
+    const cache = harness.caches.get(API_CACHE)!;
+    expect(cache.get(`${ORIGIN}/habits?_rsc=flight`)?.body).toBe('habits-payload');
+    expect(cache.get(`${ORIGIN}/habits`)).toBeUndefined();
+  });
+
+  it('serves a header-only payload to the payload request that asks for it again', async () => {
+    const harness = createHarness();
+    await announce(harness, 's1');
+    const route = () => flight('habits-payload');
+    await harness.get(`${ORIGIN}/habits`, route, { headers: { RSC: '1' } });
+
+    const again = await harness.get(`${ORIGIN}/habits`, () => new Error('offline'), {
+      headers: { RSC: '1' },
+    });
+
+    expect(again?.status).toBe(200);
+    expect(again?.body).toBe('habits-payload');
+  });
+
+  it('answers the navigation for that route with the document, not the payload', async () => {
+    const harness = await installedHarness();
+    await announce(harness, 's1');
+
+    // The client router refreshes /tasks: a flight request with no `_rsc`.
+    await harness.get(`${ORIGIN}/tasks`, (url) => (url.includes('_rsc') ? flight('tasks-payload') : html('<html>tasks</html>')), {
+      headers: { RSC: '1' },
+    });
+
+    const reloaded = await harness.navigation(`${ORIGIN}/tasks`, () => new Error('offline'));
+
+    // A document — whichever copy answers — and never the flight tree.
+    expect(reloaded?.status).toBe(200);
+    expect(reloaded?.headers.get('Content-Type')).toContain('text/html');
+    expect(reloaded?.body).toContain('<html>');
+    expect(reloaded?.body).not.toContain('tasks-payload');
+  });
+
+  it('drops a payload an older worker filed at a document URL', async () => {
+    const harness = await installedHarness();
+    await announce(harness, 's1');
+
+    // Exactly what tasktick-v77 left behind on disk.
+    seedCache(harness, API_CACHE, { [`${ORIGIN}/tasks`]: flight('stale-payload') });
+
+    const served = await harness.navigation(`${ORIGIN}/tasks`, () => html('<html>fresh</html>'));
+
+    expect(served?.body).not.toContain('stale-payload');
+    expect(served?.headers.get('Content-Type')).toContain('text/html');
+    // The poisoned entry is replaced by a document, so the next launch is clean.
+    expect(harness.caches.get(API_CACHE)!.get(`${ORIGIN}/tasks`)?.body).not.toContain('stale-payload');
+  });
+
+  it('never answers a same-path navigation from a payload key', async () => {
+    const harness = await installedHarness();
+    await announce(harness, 's1');
+
+    // A payload for /today, and no document for it at all.
+    seedCache(harness, API_CACHE, { [`${ORIGIN}/today?_rsc=flight`]: flight('today-payload') });
+
+    // The tab is opened with its own view state, so the exact URL misses and the
+    // same-path branch is reached — which must not pick the payload up.
+    const opened = await harness.navigation(`${ORIGIN}/today?date=2026-09-19`, () => new Error('offline'));
+
+    expect(opened?.status).toBe(302);
+    expect(opened?.body).not.toBe('today-payload');
   });
 });
 
