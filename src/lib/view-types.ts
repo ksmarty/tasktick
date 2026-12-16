@@ -185,3 +185,50 @@ export interface SyncRunPayload {
   error?: string;
   calendars?: { href: string; displayName: string; color: string | null; supportsVtodo: boolean; readOnly: boolean }[];
 }
+
+/** One birthday as the API returns it. */
+export interface BirthdayItem {
+  id: string;
+  displayName: string;
+  birthYear: number | null;
+  birthMonth: number;
+  birthDay: number;
+  /** Next occurrence, YYYY-MM-DD in the user's timezone. */
+  nextOccurrence: string;
+  daysAway: number;
+  turningAge: number | null;
+}
+
+/** One CalDAV account's contact sync state. */
+export interface BirthdaySource {
+  accountId: string;
+  username: string;
+  serverUrl: string;
+  contactsLastSyncAtMs: number | null;
+  contactsLastSyncStatus: string;
+  contactsLastError: string | null;
+  count: number;
+}
+
+/** Response of `GET /api/birthdays`. */
+export interface BirthdaysPayload {
+  birthdays: BirthdayItem[];
+  accounts: BirthdaySource[];
+}
+
+/** Response of `POST /api/birthdays/sync`. */
+export interface BirthdaysSyncPayload extends BirthdaysPayload {
+  outcomes: {
+    accountId: string;
+    userId: string;
+    accountLabel: string;
+    status: 'success' | 'error' | 'skipped';
+    error?: string;
+    reason?: string;
+    contacts: number;
+    birthdays: number;
+    created: number;
+    updated: number;
+    removed: number;
+  }[];
+}

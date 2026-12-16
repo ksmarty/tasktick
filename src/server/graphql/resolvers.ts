@@ -112,6 +112,7 @@ import { FeedError } from '../services/ical-fetch';
 import { APPRISE_TEST_PAYLOAD, sendApprise } from '../services/notifications';
 import { discoverAccountCalendars, syncAccount } from '../sync';
 import { ensureSyncScheduler } from '../services/scheduler';
+import { removeBirthdaysForAccount } from '../services/birthdays';
 import { createApiToken, getApiToken, issueApiToken, revokeApiToken } from '../repos/api-tokens';
 
 /* -------------------------------------------------------------------------- */
@@ -446,6 +447,11 @@ export const resolvers: Record<string, Record<string, Resolver<any, any>>> = {
     deleteCaldavAccount: async (_p, args: { id: string; purge?: boolean }, ctx) => {
       const deleted = await deleteAccount(ctx.userId, args.id, !(args.purge ?? false));
       if (!deleted) throw notFound('That calendar account does not exist.');
+      try {
+        await removeBirthdaysForAccount(ctx.userId, args.id);
+      } catch (error) {
+        console.warn('[birthdays] could not clear birthdays for removed account:', error);
+      }
       return { deleted: true };
     },
     syncCaldavAccount: async (_p, args: { id: string; kind?: string; calendarId?: string }, ctx) => {

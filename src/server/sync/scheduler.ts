@@ -20,6 +20,7 @@ import { caldavAccounts } from '@/server/db/schema';
 import { describeError, openSyncDb, syncAccount, zeroCounters } from './engine';
 import { isAccountInFlight } from './locks';
 import { syncDueIcalSubscriptions } from '@/server/services/ical-subscription';
+import { syncAccountContacts, type ContactsSyncOutcome } from '@/server/services/birthdays';
 
 /** Consecutive failures after which the interval starts doubling. */
 export const FAILURE_BACKOFF_THRESHOLD = 3;
@@ -81,6 +82,46 @@ export async function syncAllDueAccounts(now: number = Date.now()): Promise<Sync
   return results;
 }
 
+/**
+ * Contact birthdays ride the same ticker as CalDAV but keep their own due
+ * schedule: `contactsLastSyncAtMs` / `contactsConsecutiveFailures` on the
+ * account row, with the same interval + backoff policy as calendar sync.
+ */
+export async function syncAllDueContacts(now: number = Date.now()): Promise<ContactsSyncOutcome[]> {
+  const db = await openSyncDb();
+  const accounts = await db
+    .select()
+    .from(caldavAccounts)
+    .where(and(eq(caldavAccounts.enabled, true), isNull(caldavAccounts.deletedAtMs)));
+
+  const results: ContactsSyncOutcome[] = [];
+  for (const account of accounts) {
+    const state = {
+      lastSyncAtMs: account.contactsLastSyncAtMs,
+      syncIntervalMinutes: account.syncIntervalMinutes,
+      consecutiveFailures: account.contactsConsecutiveFailures,
+    };
+    if (!isAccountDue(state, now)) continue;
+    try {
+      results.push(await syncAccountContacts(account.id, now));
+    } catch (error) {
+      results.push({
+        accountId: account.id,
+        userId: account.userId,
+        accountLabel: account.username,
+        status: 'error',
+        error: describeError(error),
+        contacts: 0,
+        birthdays: 0,
+        created: 0,
+        updated: 0,
+        removed: 0,
+      });
+    }
+  }
+  return results;
+}
+
 let ticking = false;
 
 /**
@@ -110,6 +151,11 @@ export async function runSchedulerTick(now: number = Date.now()): Promise<SyncRe
       await syncDueIcalSubscriptions(now);
     } catch (error) {
       console.error(`[ical] subscription refresh failed: ${describeError(error)}`);
+    }
+    try {
+      await syncAllDueContacts(now);
+    } catch (error) {
+      console.error(`[birthdays] contacts sync failed: ${describeError(error)}`);
     }
     return await syncAllDueAccounts(now);
   } finally {

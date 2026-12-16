@@ -48,6 +48,7 @@ export const {
   savedFilters,
   importKeys,
   haDeliveryTargets,
+  birthdays,
 } = schema;
 
 export type {
@@ -74,4 +75,5 @@ export type {
   ApiTokenRow,
   InviteRow,
   HaDeliveryTargetRow,
+  BirthdayRow,
 } from './schema.sqlite';

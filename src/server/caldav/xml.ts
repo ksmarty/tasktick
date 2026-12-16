@@ -18,6 +18,7 @@ import { XMLParser } from 'fast-xml-parser';
 export const NS = {
   DAV: 'DAV:',
   CALDAV: 'urn:ietf:params:xml:ns:caldav',
+  CARDDAV: 'urn:ietf:params:xml:ns:carddav',
   CALENDARSERVER: 'http://calendarserver.org/ns/',
   APPLE: 'http://apple.com/ns/ical/',
 } as const;
@@ -26,6 +27,7 @@ export const NS = {
 export const NS_PREFIX: Readonly<Record<string, string>> = {
   [NS.DAV]: 'D',
   [NS.CALDAV]: 'C',
+  [NS.CARDDAV]: 'CD',
   [NS.CALENDARSERVER]: 'CS',
   [NS.APPLE]: 'A',
 };

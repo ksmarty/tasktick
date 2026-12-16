@@ -459,10 +459,48 @@ export const caldavAccounts = sqliteTable(
     lastSyncStatus: text('last_sync_status').notNull().default('idle'),
     lastError: text('last_error'),
     consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+    /** CardDAV sync bookkeeping — separate from the CalDAV columns above. */
+    contactsLastSyncAtMs: integer('contacts_last_sync_at_ms'),
+    /** `idle` | `success` | `error` */
+    contactsLastSyncStatus: text('contacts_last_sync_status').notNull().default('idle'),
+    contactsLastError: text('contacts_last_error'),
+    contactsConsecutiveFailures: integer('contacts_consecutive_failures').notNull().default(0),
     ...timestamps,
     deletedAtMs: integer('deleted_at_ms'),
   },
   (t) => [index('caldav_accounts_user_idx').on(t.userId, t.enabled)],
+);
+
+/**
+ * A birthday pulled from one of the account's contacts (CardDAV vCards).
+ *
+ * One row per contact that has a parseable BDAY. `href` is the absolute CardDAV
+ * object URL and identifies the contact on the server; `birthYear` is null when
+ * the card omitted the year (`--MM-DD` or Apple's `X-APPLE-OMIT-YEAR` sentinel).
+ */
+export const birthdays = sqliteTable(
+  'birthdays',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => caldavAccounts.id, { onDelete: 'cascade' }),
+    addressbookHref: text('addressbook_href').notNull(),
+    href: text('href').notNull(),
+    uid: text('uid'),
+    displayName: text('display_name').notNull(),
+    birthYear: integer('birth_year'),
+    birthMonth: integer('birth_month').notNull(),
+    birthDay: integer('birth_day').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('birthdays_account_href_idx').on(t.accountId, t.href),
+    index('birthdays_user_idx').on(t.userId),
+  ],
 );
 
 export const calendars = sqliteTable(
@@ -946,3 +984,4 @@ export type IcalTokenRow = typeof icalTokens.$inferSelect;
 export type ApiTokenRow = typeof apiTokens.$inferSelect;
 export type InviteRow = typeof invites.$inferSelect;
 export type HaDeliveryTargetRow = typeof haDeliveryTargets.$inferSelect;
+export type BirthdayRow = typeof birthdays.$inferSelect;

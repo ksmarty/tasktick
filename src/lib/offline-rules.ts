@@ -89,6 +89,11 @@ const AFFECTS: { test: RegExp; prefixes: string[] }[] = [
     prefixes: ['/api/ical', '/api/calendars', '/api/calendar/items', '/api/bootstrap'],
   },
   { test: /^\/api\/tokens(\/|$|\?)/, prefixes: ['/api/tokens'] },
+  // A contacts sync rewrites the derived "Birthdays" calendar and its events.
+  {
+    test: /^\/api\/birthdays(\/|$|\?)/,
+    prefixes: ['/api/birthdays', '/api/calendars', '/api/calendar/items', '/api/bootstrap'],
+  },
   { test: /^\/api\/invites(\/|$|\?)/, prefixes: ['/api/invites'] },
   { test: /^\/api\/push(\/|$|\?)/, prefixes: ['/api/push'] },
   { test: /^\/api\/admin\/users(\/|$|\?)/, prefixes: ['/api/admin/users', '/api/bootstrap'] },

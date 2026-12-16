@@ -329,6 +329,26 @@ the URL is wrong, it is not a calendar, or it is unreachable.
 > about; the guard is in `src/server/services/ical-fetch.ts` and its behaviour is
 > pinned by `tests/ical-fetch.test.ts`.
 
+### Birthdays from contacts
+
+Birthdays are read from the **contact cards** in your connected CalDAV accounts
+— CardDAV shares the sign-in already stored, so iCloud works through
+`caldav.icloud.com`'s sibling `contacts.icloud.com` without a second login.
+
+**Settings → Integrations → Birthdays** lists upcoming birthdays (today and the
+next days first, with age when the contact card has a birth year) and a **Sync
+now** button. `BDAY` values in `YYYY-MM-DD`, `YYYYMMDD`, `--MM-DD` and Apple's
+`X-APPLE-OMIT-YEAR`/1604 form are all understood; a card without a birth year
+still shows the month and day.
+
+Synced birthdays appear as all-day yearly events in a derived, **read-only**
+local calendar named **Birthdays** — hidden only by toggling the calendar off.
+A 29 February birthday recurs on the last day of February (`BYMONTHDAY=-1`), so
+non-leap years show 28 February. Contacts without a birthday are skipped, and a
+contact removed from the address book removes its event. Contact sync rides the
+same scheduler tick as CalDAV with its own `contacts_last_sync_at_ms` and
+failure backoff. Failures are recorded per account and shown in the card.
+
 ### Web Push (optional)
 
 Notifications need a **VAPID key pair**: a public key the

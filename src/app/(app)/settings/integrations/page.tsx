@@ -20,6 +20,7 @@ import { useResource } from '@/lib/store';
 import { CalDavAccountRow } from '@/components/settings/CalDavAccountRow';
 import { IcalSubscribeSection } from '@/components/settings/IcalSubscribeSection';
 import { CalDavAccountSheet } from '@/components/settings/CalDavAccountSheet';
+import { BirthdaysSection } from '@/components/settings/BirthdaysSection';
 import { SettingsGroup, SettingsRow } from '@/components/settings/SettingsGroup';
 import type { AccountsPayload } from '@/lib/view-types';
 import type { CaldavAccount } from '@/lib/types';
@@ -82,6 +83,8 @@ export default function IntegrationsSettingsPage() {
        * the Calendars tab because that one publishes rather than subscribes.
        */}
       <IcalSubscribeSection onChanged={() => void accounts.refresh()} />
+
+      <BirthdaysSection />
 
       <CalDavAccountSheet
         open={sheetOpen}
