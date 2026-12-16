@@ -18,7 +18,7 @@
  */
 import { and, eq, isNull } from 'drizzle-orm';
 import { getDb } from '../db';
-import { caldavAccounts, calendars } from '../db/schema';
+import { caldavAccounts, calendars, googleContactAccounts } from '../db/schema';
 import { getEnv } from '@/lib/env';
 
 let started = false;
@@ -45,6 +45,22 @@ export async function hasSubscribedCalendar(): Promise<boolean> {
   return Boolean(row);
 }
 
+/** True when the Google Contacts connection is enabled and not soft-deleted. */
+export async function hasGoogleContactAccount(): Promise<boolean> {
+  const db = getDb();
+  const [row] = await db
+    .select({ id: googleContactAccounts.id })
+    .from(googleContactAccounts)
+    .where(
+      and(
+        eq(googleContactAccounts.enabled, true),
+        isNull(googleContactAccounts.deletedAtMs),
+      ),
+    )
+    .limit(1);
+  return Boolean(row);
+}
+
 /**
  * Starts the background scheduler if there is anything to sync.
  *
@@ -64,8 +80,12 @@ export async function ensureSyncScheduler(): Promise<void> {
    * feed that never refreshed — silently, because there is nothing to show an
    * error on.
    */
-  const [account, subscription] = await Promise.all([hasSyncableAccount(), hasSubscribedCalendar()]);
-  if (!account && !subscription) return;
+  const [account, subscription, google] = await Promise.all([
+    hasSyncableAccount(),
+    hasSubscribedCalendar(),
+    hasGoogleContactAccount(),
+  ]);
+  if (!account && !subscription && !google) return;
 
   const { startSyncScheduler } = await import('../sync');
   startSyncScheduler();

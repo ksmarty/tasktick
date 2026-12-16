@@ -56,6 +56,12 @@ const schema = z.object({
   /** Restrict OIDC sign-in to these comma-separated email domains. */
   OIDC_ALLOWED_DOMAINS: z.string().optional(),
 
+  /* ---- Google Contacts birthdays (OAuth, separate from sign-in) ---- */
+
+  /** OAuth 2.0 web client from Google Cloud Console, with the People API enabled. */
+  GOOGLE_CLIENT_ID: z.string().optional(),
+  GOOGLE_CLIENT_SECRET: z.string().optional(),
+
   /* ---- Web Push (VAPID) ---- */
 
   VAPID_PUBLIC_KEY: z.string().optional(),
@@ -175,6 +181,11 @@ export function isWeakSecret(): boolean {
 export const oidcConfigured = () => {
   const e = getEnv();
   return Boolean(e.OIDC_ISSUER && e.OIDC_CLIENT_ID && e.OIDC_CLIENT_SECRET);
+};
+
+export const googleContactsConfigured = () => {
+  const e = getEnv();
+  return Boolean(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET);
 };
 
 export const pushConfigured = () => {

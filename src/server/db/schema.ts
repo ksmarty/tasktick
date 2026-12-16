@@ -49,6 +49,8 @@ export const {
   importKeys,
   haDeliveryTargets,
   birthdays,
+  googleContactAccounts,
+  googleContactBirthdays,
 } = schema;
 
 export type {
@@ -76,4 +78,6 @@ export type {
   InviteRow,
   HaDeliveryTargetRow,
   BirthdayRow,
+  GoogleContactAccountRow,
+  GoogleContactBirthdayRow,
 } from './schema.sqlite';

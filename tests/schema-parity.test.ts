@@ -241,13 +241,15 @@ type RowTypeParity = [
   Expect<Equal<sqliteSchema.SavedFilterRow, pgSchema.SavedFilterRow>>,
   Expect<Equal<sqliteSchema.ImportKeyRow, pgSchema.ImportKeyRow>>,
   Expect<Equal<sqliteSchema.HaDeliveryTargetRow, pgSchema.HaDeliveryTargetRow>>,
+  Expect<Equal<sqliteSchema.GoogleContactAccountRow, pgSchema.GoogleContactAccountRow>>,
+  Expect<Equal<sqliteSchema.GoogleContactBirthdayRow, pgSchema.GoogleContactBirthdayRow>>,
 ];
 
 /**
  * One `true` per `RowTypeParity` entry. Presence in an `it` keeps the tuple from
  * being tree-shaken out of type checking.
  */
-const rowTypeParity: RowTypeParity = new Array(22).fill(true) as RowTypeParity;
+const rowTypeParity: RowTypeParity = new Array(24).fill(true) as RowTypeParity;
 
 /* -------------------------------------------------------------------------- */
 /* tests                                                                      */
@@ -256,7 +258,7 @@ const rowTypeParity: RowTypeParity = new Array(22).fill(true) as RowTypeParity;
 describe('schema parity: module surface', () => {
   it('exports the same tables from both dialects', () => {
     expect([...pgTables.keys()].sort()).toEqual([...sqliteTables.keys()].sort());
-    expect(tableNames).toHaveLength(29);
+    expect(tableNames).toHaveLength(31);
     expect([...pgByName.keys()].sort()).toEqual(tableNames);
   });
 

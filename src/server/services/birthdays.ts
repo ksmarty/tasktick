@@ -1,21 +1,31 @@
 /**
- * Birthdays from CardDAV contacts.
+ * Birthdays from contacts.
  *
- * Pipeline: pull every vCard from the account's CardDAV collections (same
- * iCloud credentials as the CalDAV account) → parse BDAY into `birthdays` rows
- * → project the rows as yearly all-day events in a derived, read-only local
- * calendar named "Birthdays".
+ * Two sources feed the same two outputs:
+ *   - CardDAV contacts mirrored from a CalDAV account (`birthdays`), and
+ *   - Google Contacts linked with OAuth (`google_contact_birthdays`).
+ *
+ * Both are read as one list in the overview and projected as yearly all-day
+ * events in a derived, read-only local calendar named "Birthdays".
  *
  * The projection is deterministic: one calendar id per user, one event id per
  * birthday row. Every reconciliation rewrites only what changed, so the
- * calendar is always exactly a function of the `birthdays` table.
+ * calendar is always exactly a function of the two birthday tables.
  */
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { DateTime } from 'luxon';
 import { addDaysToDateOnly, todayIn } from '@/lib/dates';
+import { googleContactsConfigured } from '@/lib/env';
 import { decryptField, newId } from '@/server/crypto';
 import { getDb } from '@/server/db';
-import { birthdays, calendarEvents, calendars, caldavAccounts, type BirthdayRow } from '@/server/db/schema';
+import {
+  birthdays,
+  calendarEvents,
+  calendars,
+  caldavAccounts,
+  googleContactAccounts,
+  googleContactBirthdays,
+} from '@/server/db/schema';
 import { withTransaction } from '@/server/db/transaction';
 import { redactSecret } from '@/server/caldav/errors';
 import { getSettings } from '@/server/repos/settings';
@@ -37,17 +47,28 @@ export interface BirthdayDto {
 
 export interface BirthdaySourceDto {
   accountId: string;
+  /** The CardDAV username or the Google account email. */
   username: string;
+  /** The CalDAV server URL, or `Google Contacts` for a Google source. */
   serverUrl: string;
   contactsLastSyncAtMs: number | null;
   contactsLastSyncStatus: string;
   contactsLastError: string | null;
   count: number;
+  provider: 'caldav' | 'google';
+}
+
+export interface GoogleContactsStatusDto {
+  /** True when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set on the server. */
+  configured: boolean;
+  connected: boolean;
+  email: string | null;
 }
 
 export interface BirthdaysOverview {
   birthdays: BirthdayDto[];
   accounts: BirthdaySourceDto[];
+  google: GoogleContactsStatusDto;
 }
 
 export type ContactsSyncOutcome =
@@ -152,10 +173,30 @@ export async function getBirthdaysOverview(userId: string, now: number = Date.no
     .select()
     .from(caldavAccounts)
     .where(and(eq(caldavAccounts.userId, userId), isNull(caldavAccounts.deletedAtMs)));
+  const googleRows = await db
+    .select()
+    .from(googleContactBirthdays)
+    .where(eq(googleContactBirthdays.userId, userId));
+  const googleAccounts = await db
+    .select()
+    .from(googleContactAccounts)
+    .where(
+      and(
+        eq(googleContactAccounts.userId, userId),
+        isNull(googleContactAccounts.deletedAtMs),
+      ),
+    );
 
   const counts = new Map<string, number>();
-  const items: BirthdayDto[] = rows.map((row) => {
-    counts.set(row.accountId, (counts.get(row.accountId) ?? 0) + 1);
+  const googleCounts = new Map<string, number>();
+
+  const toDto = (row: {
+    id: string;
+    displayName: string;
+    birthYear: number | null;
+    birthMonth: number;
+    birthDay: number;
+  }): BirthdayDto => {
     const next = nextBirthdayOccurrence(row.birthMonth, row.birthDay, today, zone);
     const turningAge =
       row.birthYear === null ? null : Number(next.date.slice(0, 4)) - row.birthYear;
@@ -169,23 +210,52 @@ export async function getBirthdaysOverview(userId: string, now: number = Date.no
       daysAway: next.daysAway,
       turningAge,
     };
+  };
+
+  const items: BirthdayDto[] = rows.map((row) => {
+    counts.set(row.accountId, (counts.get(row.accountId) ?? 0) + 1);
+    return toDto(row);
   });
+  for (const row of googleRows) {
+    googleCounts.set(row.googleAccountId, (googleCounts.get(row.googleAccountId) ?? 0) + 1);
+    items.push(toDto(row));
+  }
   items.sort((a, b) => {
     if (a.daysAway !== b.daysAway) return a.daysAway - b.daysAway;
     return a.displayName.localeCompare(b.displayName);
   });
 
-  return {
-    birthdays: items,
-    accounts: accounts.map((account) => ({
+  const sources: BirthdaySourceDto[] = accounts.map((account) => ({
+    accountId: account.id,
+    username: account.username,
+    serverUrl: account.serverUrl,
+    contactsLastSyncAtMs: account.contactsLastSyncAtMs,
+    contactsLastSyncStatus: account.contactsLastSyncStatus,
+    contactsLastError: account.contactsLastError,
+    count: counts.get(account.id) ?? 0,
+    provider: 'caldav',
+  }));
+  for (const account of googleAccounts) {
+    sources.push({
       accountId: account.id,
-      username: account.username,
-      serverUrl: account.serverUrl,
+      username: account.email,
+      serverUrl: 'Google Contacts',
       contactsLastSyncAtMs: account.contactsLastSyncAtMs,
       contactsLastSyncStatus: account.contactsLastSyncStatus,
       contactsLastError: account.contactsLastError,
-      count: counts.get(account.id) ?? 0,
-    })),
+      count: googleCounts.get(account.id) ?? 0,
+      provider: 'google',
+    });
+  }
+
+  return {
+    birthdays: items,
+    accounts: sources,
+    google: {
+      configured: googleContactsConfigured(),
+      connected: googleAccounts.length > 0,
+      email: googleAccounts[0]?.email ?? null,
+    },
   };
 }
 
@@ -203,7 +273,16 @@ interface DesiredEvent {
   rrule: string;
 }
 
-function desiredEventFor(row: BirthdayRow, today: string, zone: string): DesiredEvent {
+/** The fields the derived calendar needs from either birthday table. */
+interface BirthdayFields {
+  id: string;
+  displayName: string;
+  birthYear: number | null;
+  birthMonth: number;
+  birthDay: number;
+}
+
+function desiredEventFor(row: BirthdayFields, today: string, zone: string): DesiredEvent {
   const next = nextBirthdayOccurrence(row.birthMonth, row.birthDay, today, zone);
   return {
     id: birthdayEventId(row.id),
@@ -218,7 +297,7 @@ function desiredEventFor(row: BirthdayRow, today: string, zone: string): Desired
 
 /**
  * Rewrites the derived birthday calendar so its events are exactly the
- * user's `birthdays` rows (and removes it when there are none).
+ * user's birthday rows from every source (and removes it when there are none).
  */
 export async function reconcileBirthdayCalendar(userId: string, now: number = Date.now()): Promise<void> {
   const db = getDb();
@@ -226,7 +305,12 @@ export async function reconcileBirthdayCalendar(userId: string, now: number = Da
   const zone = settings.timezone;
   const today = todayIn(zone);
   const calendarId = birthdayCalendarId(userId);
-  const rows = await db.select().from(birthdays).where(eq(birthdays.userId, userId));
+  const caldavRows = await db.select().from(birthdays).where(eq(birthdays.userId, userId));
+  const googleRows = await db
+    .select()
+    .from(googleContactBirthdays)
+    .where(eq(googleContactBirthdays.userId, userId));
+  const rows: BirthdayFields[] = [...caldavRows, ...googleRows];
 
   await withTransaction(async (tx) => {
     if (rows.length === 0) {

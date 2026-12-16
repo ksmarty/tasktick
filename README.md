@@ -331,9 +331,21 @@ the URL is wrong, it is not a calendar, or it is unreachable.
 
 ### Birthdays from contacts
 
-Birthdays are read from the **contact cards** in your connected CalDAV accounts
-— CardDAV shares the sign-in already stored, so iCloud works through
-`caldav.icloud.com`'s sibling `contacts.icloud.com` without a second login.
+Birthdays are read from two kinds of contact source:
+
+- **CalDAV accounts** — CardDAV shares the sign-in already stored, so iCloud
+  works through `caldav.icloud.com`'s sibling `contacts.icloud.com` without a
+  second login.
+- **Google Contacts** (optional, OAuth) — connect once from **Settings →
+  Integrations → Birthdays** with the **Connect** button; TaskTick requests
+  read-only access to your Google contacts, stores only an encrypted refresh
+  token, and syncs through the People API. Disconnect there removes the stored
+  token and birthdays and asks Google to revoke the grant. Requires a Google
+  OAuth *web application* client: set `GOOGLE_CLIENT_ID` and
+  `GOOGLE_CLIENT_SECRET`, enable the People API, and register the exact
+  redirect URI `<APP_URL>/api/birthdays/google/callback` (details in
+  `.env.example`). Leaving both unset hides nothing else — the card simply says
+  Google Contacts is not configured.
 
 **Settings → Integrations → Birthdays** lists upcoming birthdays (today and the
 next days first, with age when the contact card has a birth year) and a **Sync

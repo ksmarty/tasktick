@@ -503,6 +503,71 @@ export const birthdays = sqliteTable(
   ],
 );
 
+/**
+ * A Google account linked through OAuth for People API contacts access.
+ *
+ * One row per TaskTick user — reconnecting replaces the grant in place, so
+ * there is no stale second account holding an old refresh token.
+ */
+export const googleContactAccounts = sqliteTable(
+  'google_contact_accounts',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    /** Google's stable account identifier (`sub` from the userinfo endpoint). */
+    googleSub: text('google_sub').notNull(),
+    email: text('email').notNull(),
+    name: text('name'),
+    /** AES-256-GCM ciphertext, key derived from BETTER_AUTH_SECRET. */
+    refreshTokenEncrypted: text('refresh_token_encrypted').notNull(),
+    accessTokenEncrypted: text('access_token_encrypted'),
+    accessTokenExpiresAtMs: integer('access_token_expires_at_ms'),
+    scope: text('scope').notNull(),
+    enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+    syncIntervalMinutes: integer('sync_interval_minutes').notNull().default(60),
+    contactsLastSyncAtMs: integer('contacts_last_sync_at_ms'),
+    /** `idle` | `success` | `error` */
+    contactsLastSyncStatus: text('contacts_last_sync_status').notNull().default('idle'),
+    contactsLastError: text('contacts_last_error'),
+    contactsConsecutiveFailures: integer('contacts_consecutive_failures').notNull().default(0),
+    ...timestamps,
+    deletedAtMs: integer('deleted_at_ms'),
+  },
+  (t) => [uniqueIndex('google_contact_accounts_user_idx').on(t.userId)],
+);
+
+/**
+ * A birthday pulled from a Google contact (People API `people.connections`).
+ *
+ * Kept apart from `birthdays` because that table's account FK points at
+ * `caldav_accounts`; both tables feed the same overview and derived calendar.
+ */
+export const googleContactBirthdays = sqliteTable(
+  'google_contact_birthdays',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    googleAccountId: text('google_account_id')
+      .notNull()
+      .references(() => googleContactAccounts.id, { onDelete: 'cascade' }),
+    /** People API resource name, e.g. `people/c1234567890`. Stable per contact. */
+    resourceName: text('resource_name').notNull(),
+    displayName: text('display_name').notNull(),
+    birthYear: integer('birth_year'),
+    birthMonth: integer('birth_month').notNull(),
+    birthDay: integer('birth_day').notNull(),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex('google_contact_birthdays_account_resource_idx').on(t.googleAccountId, t.resourceName),
+    index('google_contact_birthdays_user_idx').on(t.userId),
+  ],
+);
+
 export const calendars = sqliteTable(
   'calendars',
   {
@@ -985,3 +1050,5 @@ export type ApiTokenRow = typeof apiTokens.$inferSelect;
 export type InviteRow = typeof invites.$inferSelect;
 export type HaDeliveryTargetRow = typeof haDeliveryTargets.$inferSelect;
 export type BirthdayRow = typeof birthdays.$inferSelect;
+export type GoogleContactAccountRow = typeof googleContactAccounts.$inferSelect;
+export type GoogleContactBirthdayRow = typeof googleContactBirthdays.$inferSelect;

@@ -16,11 +16,12 @@
 import { and, eq, isNull } from 'drizzle-orm';
 import { getEnv } from '@/lib/env';
 import type { SyncResult } from '@/lib/types';
-import { caldavAccounts } from '@/server/db/schema';
+import { caldavAccounts, googleContactAccounts } from '@/server/db/schema';
 import { describeError, openSyncDb, syncAccount, zeroCounters } from './engine';
 import { isAccountInFlight } from './locks';
 import { syncDueIcalSubscriptions } from '@/server/services/ical-subscription';
 import { syncAccountContacts, type ContactsSyncOutcome } from '@/server/services/birthdays';
+import { syncGoogleAccount } from '@/server/services/google-contacts';
 
 /** Consecutive failures after which the interval starts doubling. */
 export const FAILURE_BACKOFF_THRESHOLD = 3;
@@ -109,6 +110,41 @@ export async function syncAllDueContacts(now: number = Date.now()): Promise<Cont
         accountId: account.id,
         userId: account.userId,
         accountLabel: account.username,
+        status: 'error',
+        error: describeError(error),
+        contacts: 0,
+        birthdays: 0,
+        created: 0,
+        updated: 0,
+        removed: 0,
+      });
+    }
+  }
+
+  // Google Contacts shares the same due-check policy on its own row.
+  const googleAccounts = await db
+    .select()
+    .from(googleContactAccounts)
+    .where(
+      and(
+        eq(googleContactAccounts.enabled, true),
+        isNull(googleContactAccounts.deletedAtMs),
+      ),
+    );
+  for (const account of googleAccounts) {
+    const state = {
+      lastSyncAtMs: account.contactsLastSyncAtMs,
+      syncIntervalMinutes: account.syncIntervalMinutes,
+      consecutiveFailures: account.contactsConsecutiveFailures,
+    };
+    if (!isAccountDue(state, now)) continue;
+    try {
+      results.push(await syncGoogleAccount(account.id, now));
+    } catch (error) {
+      results.push({
+        accountId: account.id,
+        userId: account.userId,
+        accountLabel: `Google Contacts (${account.email})`,
         status: 'error',
         error: describeError(error),
         contacts: 0,

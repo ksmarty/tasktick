@@ -1,8 +1,9 @@
 /**
- * Sync birthdays from CardDAV contacts on demand.
+ * Sync birthdays from contacts on demand.
  *
- * Pulls contacts for one account (`{ accountId }`) or every CalDAV account the
- * user owns, then projects the result into the derived "Birthdays" calendar.
+ * Pulls contacts for one CalDAV account (`{ accountId }`) or every synced
+ * source the user owns (CalDAV accounts and the Google Contacts connection),
+ * then projects the result into the derived "Birthdays" calendar.
  */
 import { and, eq } from 'drizzle-orm';
 import { fail, ok, route } from '@/server/http';
@@ -15,6 +16,7 @@ import {
   syncAllContactsForUser,
   type ContactsSyncOutcome,
 } from '@/server/services/birthdays';
+import { syncAllGoogleContactsForUser } from '@/server/services/google-contacts';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -47,7 +49,10 @@ export const POST = route(async ({ user, req }) => {
     if (!account) return fail('CalDAV account not found', 404, 'not_found');
     outcomes = [await syncAccountContacts(account.id)];
   } else {
-    outcomes = await syncAllContactsForUser(user.id);
+    outcomes = [
+      ...(await syncAllContactsForUser(user.id)),
+      ...(await syncAllGoogleContactsForUser(user.id)),
+    ];
   }
 
   try {

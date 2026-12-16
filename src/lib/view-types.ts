@@ -199,9 +199,10 @@ export interface BirthdayItem {
   turningAge: number | null;
 }
 
-/** One CalDAV account's contact sync state. */
+/** One synced contact source's sync state: a CalDAV account or the Google connection. */
 export interface BirthdaySource {
   accountId: string;
+  provider: 'caldav' | 'google';
   username: string;
   serverUrl: string;
   contactsLastSyncAtMs: number | null;
@@ -210,10 +211,19 @@ export interface BirthdaySource {
   count: number;
 }
 
+/** Google Contacts OAuth availability and connection state. */
+export interface GoogleContactsStatus {
+  /** True when the server has GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET. */
+  configured: boolean;
+  connected: boolean;
+  email: string | null;
+}
+
 /** Response of `GET /api/birthdays`. */
 export interface BirthdaysPayload {
   birthdays: BirthdayItem[];
   accounts: BirthdaySource[];
+  google: GoogleContactsStatus;
 }
 
 /** Response of `POST /api/birthdays/sync`. */
