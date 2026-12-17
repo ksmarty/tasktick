@@ -7,6 +7,7 @@
  * tables into the derived "Birthdays" calendar.
  */
 import { and, eq, isNull, sql } from 'drizzle-orm';
+import { getEnv } from '@/lib/env';
 import { decryptField, encryptField, newId } from '@/server/crypto';
 import { getDb } from '@/server/db';
 import {
@@ -25,6 +26,7 @@ import {
   refreshGoogleAccessToken,
   revokeGoogleToken,
   type GoogleConnectionsResult,
+  type GoogleProfile,
   type GoogleTokenResponse,
 } from '@/server/birthdays/google';
 import { reconcileBirthdayCalendar, type ContactsSyncOutcome } from '@/server/services/birthdays';
@@ -35,6 +37,68 @@ const TOKEN_SKEW_MS = 60_000;
 function describeError(error: unknown): string {
   if (error instanceof Error) return error.message;
   return String(error);
+}
+
+export type GoogleConnectStage = 'token_exchange' | 'profile' | 'no_refresh_token' | 'store';
+
+const CONNECT_FAILURE_REASON: Record<GoogleConnectStage, string> = {
+  token_exchange: 'token_exchange_failed',
+  profile: 'profile_failed',
+  no_refresh_token: 'no_refresh_token',
+  store: 'store_failed',
+};
+
+const NO_REFRESH_TOKEN_MESSAGE =
+  'Google did not return a refresh token. Remove TaskTick from your Google account permissions and connect again.';
+
+/**
+ * A failed connect attempt with the stage it failed at and a short detail safe
+ * to show in the Settings toast. `cause` keeps the raw error for the server log.
+ */
+export class GoogleConnectError extends Error {
+  constructor(
+    readonly stage: GoogleConnectStage,
+    detail: string,
+    options?: { cause?: unknown },
+  ) {
+    super(detail, options);
+    this.name = 'GoogleConnectError';
+  }
+}
+
+/** Toast-sized, single-line text with the OAuth client secret stripped out. */
+function publicConnectDetail(error: unknown): string {
+  const e = getEnv();
+  let text = describeError(error);
+  for (const secret of [e.GOOGLE_CLIENT_SECRET, e.GOOGLE_CLIENT_SECRET?.trim()]) {
+    if (secret) text = text.split(secret).join('***');
+  }
+  text = text.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return text.length > 200 ? `${text.slice(0, 199)}…` : text;
+}
+
+export interface GoogleConnectFailure {
+  reason: string;
+  /** Extra explanation from Google; empty when the reason already says it all. */
+  detail: string;
+}
+
+/**
+ * Maps a `completeGoogleOAuth` throw to the `googleError` / `googleDetail`
+ * query parameters the Settings page reports. Never echoes a DB error message:
+ * it can carry the connection string.
+ */
+export function classifyGoogleConnectFailure(error: unknown): GoogleConnectFailure {
+  if (error instanceof GoogleConnectError) {
+    return {
+      reason: CONNECT_FAILURE_REASON[error.stage],
+      detail:
+        error.stage === 'store' || error.stage === 'no_refresh_token'
+          ? ''
+          : publicConnectDetail(error.message),
+    };
+  }
+  return { reason: 'exchange_failed', detail: '' };
 }
 
 function googleAccountLabel(email: string): string {
@@ -96,17 +160,42 @@ export async function completeGoogleOAuth(params: {
   now?: number;
 }): Promise<{ accountId: string; email: string }> {
   const now = params.now ?? Date.now();
-  const tokens = await exchangeGoogleCode({
-    code: params.code,
-    redirectUri: params.redirectUri,
-    codeVerifier: params.codeVerifier,
-  });
-  const profile = await fetchGoogleProfile(tokens.accessToken);
+  let tokens: GoogleTokenResponse;
+  try {
+    tokens = await exchangeGoogleCode({
+      code: params.code,
+      redirectUri: params.redirectUri,
+      codeVerifier: params.codeVerifier,
+    });
+  } catch (error) {
+    throw new GoogleConnectError('token_exchange', publicConnectDetail(error), { cause: error });
+  }
+  let profile: GoogleProfile;
+  try {
+    profile = await fetchGoogleProfile(tokens.accessToken);
+  } catch (error) {
+    throw new GoogleConnectError('profile', publicConnectDetail(error), { cause: error });
+  }
   const db = getDb();
+  try {
+    return await storeGoogleConnection(db, params.userId, tokens, profile, now);
+  } catch (error) {
+    if (error instanceof GoogleConnectError) throw error;
+    throw new GoogleConnectError('store', 'Server could not save the Google connection.', { cause: error });
+  }
+}
+
+async function storeGoogleConnection(
+  db: ReturnType<typeof getDb>,
+  userId: string,
+  tokens: GoogleTokenResponse,
+  profile: GoogleProfile,
+  now: number,
+): Promise<{ accountId: string; email: string }> {
   const [existing] = await db
     .select()
     .from(googleContactAccounts)
-    .where(eq(googleContactAccounts.userId, params.userId))
+    .where(eq(googleContactAccounts.userId, userId))
     .limit(1);
 
   let refreshToken = tokens.refreshToken;
@@ -118,9 +207,7 @@ export async function completeGoogleOAuth(params: {
     }
   }
   if (!refreshToken) {
-    throw new Error(
-      'Google did not return a refresh token. Remove TaskTick from your Google account permissions and connect again.',
-    );
+    throw new GoogleConnectError('no_refresh_token', NO_REFRESH_TOKEN_MESSAGE);
   }
 
   const scope = tokens.scope || GOOGLE_OAUTH_SCOPES;
@@ -149,7 +236,7 @@ export async function completeGoogleOAuth(params: {
   const accountId = newId();
   await db.insert(googleContactAccounts).values({
     id: accountId,
-    userId: params.userId,
+    userId,
     googleSub: profile.sub,
     email: profile.email,
     name: profile.name,

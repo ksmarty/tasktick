@@ -6,7 +6,7 @@
  */
 import { eq } from 'drizzle-orm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetEnvCache } from '@/lib/env';
+import { googleClientCredentials, resetEnvCache } from '@/lib/env';
 import { encryptField, newId } from '@/server/crypto';
 import { GOOGLE_OAUTH_STATE_TTL_SECONDS, parseGoogleOAuthState } from '@/server/birthdays/google-oauth-state';
 import { getDb } from '@/server/db';
@@ -18,18 +18,22 @@ import {
   user,
 } from '@/server/db/schema';
 import {
+  exchangeGoogleCode,
   fetchGoogleConnections,
   GOOGLE_CONTACTS_SCOPE,
   GOOGLE_OAUTH_SCOPES,
   googleAuthorizeUrl,
   googlePkceChallenge,
   GoogleApiError,
+  GoogleOAuthError,
   parseGoogleBirthdays,
   parsePeopleConnections,
 } from '@/server/birthdays/google';
 import {
+  classifyGoogleConnectFailure,
   completeGoogleOAuth,
   disconnectGoogleAccount,
+  GoogleConnectError,
   syncAllGoogleContactsForUser,
   syncGoogleAccount,
 } from '@/server/services/google-contacts';
@@ -234,6 +238,47 @@ describe('Google OAuth protocol layer', () => {
     expect(() =>
       googleAuthorizeUrl({ redirectUri: 'http://x/cb', state: 's', codeChallenge: 'c' }),
     ).toThrow('GOOGLE_CLIENT_ID');
+  });
+
+  it('trims whitespace around client credentials', async () => {
+    process.env.GOOGLE_CLIENT_ID = '  client-id.padded \n';
+    process.env.GOOGLE_CLIENT_SECRET = ' client-secret.padded\n ';
+    resetEnvCache();
+    expect(googleClientCredentials()).toEqual({
+      clientId: 'client-id.padded',
+      clientSecret: 'client-secret.padded',
+    });
+    const url = new URL(
+      googleAuthorizeUrl({ redirectUri: 'http://localhost/cb', state: 's', codeChallenge: 'c' }),
+    );
+    expect(url.searchParams.get('client_id')).toBe('client-id.padded');
+    const calls = stubFetch(() => json({ access_token: 'a', expires_in: 3600 }));
+    await exchangeGoogleCode({ code: 'c', redirectUri: 'http://localhost/cb', codeVerifier: 'v' });
+    expect(calls[0]?.form?.get('client_secret')).toBe('client-secret.padded');
+  });
+
+  it('treats a blank credential as not configured', () => {
+    process.env.GOOGLE_CLIENT_SECRET = '   ';
+    resetEnvCache();
+    expect(googleClientCredentials()).toBeNull();
+    expect(() =>
+      googleAuthorizeUrl({ redirectUri: 'http://x/cb', state: 's', codeChallenge: 'c' }),
+    ).toThrow('GOOGLE_CLIENT_ID');
+  });
+
+  it('reports the OAuth error code and status when the token endpoint refuses', async () => {
+    stubFetch(() => json({ error: 'invalid_client', error_description: 'Unauthorized' }, 401));
+    const error = await exchangeGoogleCode({
+      code: 'c',
+      redirectUri: 'http://x/cb',
+      codeVerifier: 'v',
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GoogleOAuthError);
+    expect(error).toMatchObject({ status: 401, errorCode: 'invalid_client' });
+    const message = (error as GoogleOAuthError).message;
+    expect(message).toContain('401');
+    expect(message).toContain('invalid_client');
+    expect(message).toContain('Unauthorized');
   });
 
   it('paginates connections until nextPageToken is empty', async () => {
@@ -765,6 +810,83 @@ describe('Google Contacts sync and projection', () => {
     if (outcome.status !== 'error') throw new Error('expected an error outcome');
     expect(outcome.error).toContain('Token has been expired or revoked');
     expect(await calendarRows()).toHaveLength(0);
+  });
+
+  it('identifies a refused code exchange and carries Google’s reason', async () => {
+    stubFetch(() => json({ error: 'invalid_client', error_description: 'Unauthorized' }, 401));
+    const error = await completeGoogleOAuth({
+      userId,
+      code: 'auth-code',
+      redirectUri: 'http://localhost:3000/api/birthdays/google/callback',
+      codeVerifier: 'verifier',
+      now,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GoogleConnectError);
+    expect((error as GoogleConnectError).stage).toBe('token_exchange');
+    const failure = classifyGoogleConnectFailure(error);
+    expect(failure.reason).toBe('token_exchange_failed');
+    expect(failure.detail).toContain('401');
+    expect(failure.detail).toContain('invalid_client');
+    expect(failure.detail).toContain('Unauthorized');
+    expect(failure.detail).not.toContain('client-secret.test');
+    expect(await accountRows()).toHaveLength(0);
+  });
+
+  it('reports a profile lookup failure after the code was accepted', async () => {
+    stubFetch((url) => {
+      if (url.hostname === 'oauth2.googleapis.com') {
+        return json({ access_token: 'a', expires_in: 3600, refresh_token: 'r' });
+      }
+      return json({ error: { message: 'Backend Error' } }, 503);
+    });
+    const error = await completeGoogleOAuth({
+      userId,
+      code: 'auth-code',
+      redirectUri: 'http://localhost:3000/api/birthdays/google/callback',
+      codeVerifier: 'verifier',
+      now,
+    }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GoogleConnectError);
+    expect((error as GoogleConnectError).stage).toBe('profile');
+    const failure = classifyGoogleConnectFailure(error);
+    expect(failure.reason).toBe('profile_failed');
+    expect(failure.detail).toContain('503');
+    expect(failure.detail).toContain('Backend Error');
+    expect(await accountRows()).toHaveLength(0);
+  });
+
+  it('classifies a missing refresh token without repeating the message', async () => {
+    googleBackend({ tokenCalls: 0, refreshToken: null, peoplePages: () => json({ connections: [] }) });
+    const error = await completeGoogleOAuth({
+      userId,
+      code: 'auth-code',
+      redirectUri: 'http://localhost:3000/api/birthdays/google/callback',
+      codeVerifier: 'verifier',
+      now,
+    }).catch((e: unknown) => e);
+    expect(classifyGoogleConnectFailure(error)).toEqual({ reason: 'no_refresh_token', detail: '' });
+  });
+
+  it('scrubs the client secret, caps the detail, and hides storage errors', () => {
+    process.env.GOOGLE_CLIENT_SECRET = '  client-secret.test  ';
+    resetEnvCache();
+    const error = new GoogleConnectError(
+      'token_exchange',
+      `Google token exchange failed (400): invalid_grant client-secret.test ${'x'.repeat(400)}`,
+    );
+    const failure = classifyGoogleConnectFailure(error);
+    expect(failure.reason).toBe('token_exchange_failed');
+    expect(failure.detail).not.toContain('client-secret.test');
+    expect(failure.detail).toContain('***');
+    expect(failure.detail.length).toBeLessThanOrEqual(200);
+    expect(failure.detail.endsWith('…')).toBe(true);
+    expect(
+      classifyGoogleConnectFailure(new GoogleConnectError('store', 'sqlite: /data/tasktick.db locked')),
+    ).toEqual({ reason: 'store_failed', detail: '' });
+    expect(classifyGoogleConnectFailure(new Error('boom'))).toEqual({
+      reason: 'exchange_failed',
+      detail: '',
+    });
   });
 });
 

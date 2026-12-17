@@ -13,7 +13,12 @@ import {
   parseGoogleOAuthState,
 } from '@/server/birthdays/google-oauth-state';
 import { getSessionUser, publicBaseUrl, route } from '@/server/http';
-import { completeGoogleOAuth, syncGoogleAccount } from '@/server/services/google-contacts';
+import {
+  classifyGoogleConnectFailure,
+  completeGoogleOAuth,
+  GoogleConnectError,
+  syncGoogleAccount,
+} from '@/server/services/google-contacts';
 import { ensureSyncScheduler } from '@/server/services/scheduler';
 
 export const runtime = 'nodejs';
@@ -78,8 +83,19 @@ export const GET = route(
       });
       accountId = connected.accountId;
     } catch (error) {
-      console.warn('[birthdays] Google OAuth callback failed:', error instanceof Error ? error.message : error);
-      return finish(req, { google: 'error', googleError: 'exchange_failed' });
+      const failure = classifyGoogleConnectFailure(error);
+      const cause = error instanceof GoogleConnectError ? (error.cause ?? error) : error;
+      console.warn(
+        '[birthdays] Google OAuth callback failed:',
+        failure.reason,
+        cause instanceof Error ? cause.message : cause,
+      );
+      return finish(
+        req,
+        failure.detail
+          ? { google: 'error', googleError: failure.reason, googleDetail: failure.detail }
+          : { google: 'error', googleError: failure.reason },
+      );
     }
 
     // First sync right away so birthdays appear without another click; a

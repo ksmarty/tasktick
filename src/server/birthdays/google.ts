@@ -5,7 +5,7 @@
  * and failure bookkeeping live in `services/google-contacts.ts` and the routes.
  */
 import { createHash } from 'node:crypto';
-import { getEnv } from '@/lib/env';
+import { googleClientCredentials } from '@/lib/env';
 
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -63,14 +63,30 @@ export class GoogleApiError extends Error {
   }
 }
 
+/**
+ * Non-2xx answer from the OAuth token endpoint; `errorCode` is Google's OAuth
+ * error string (`invalid_client`, `invalid_grant`, `redirect_uri_mismatch`, …)
+ * so the callback can tell a bad credential from an expired code.
+ */
+export class GoogleOAuthError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly errorCode: string,
+  ) {
+    super(message);
+    this.name = 'GoogleOAuthError';
+  }
+}
+
 function requireClient(): { clientId: string; clientSecret: string } {
-  const env = getEnv();
-  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+  const client = googleClientCredentials();
+  if (!client) {
     throw new Error(
       'Google Contacts is not configured. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET.',
     );
   }
-  return { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET };
+  return client;
 }
 
 /** S256 PKCE challenge for a verifier. */
@@ -153,7 +169,15 @@ async function postTokenForm(form: URLSearchParams, context: string): Promise<Go
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   const json = await readJson(res);
-  if (!res.ok) throw new Error(describeFailure(context, res.status, json));
+  if (!res.ok) {
+    const errorCode = typeof json.error === 'string' ? json.error : '';
+    const detail = errorDetail(json);
+    // `detail` already falls back to the bare error code, so only join when it
+    // carries the description too.
+    const parts = [errorCode, detail !== errorCode ? detail : ''].filter(Boolean).join(' — ');
+    const message = parts ? `${context} (${res.status}): ${parts}` : `${context} (${res.status})`;
+    throw new GoogleOAuthError(message, res.status, errorCode);
+  }
   return parseTokenResponse(json);
 }
 

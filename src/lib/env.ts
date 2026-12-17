@@ -183,10 +183,19 @@ export const oidcConfigured = () => {
   return Boolean(e.OIDC_ISSUER && e.OIDC_CLIENT_ID && e.OIDC_CLIENT_SECRET);
 };
 
-export const googleContactsConfigured = () => {
+/**
+ * Trimmed Google OAuth client credentials, or null when either half is blank.
+ * Trimming matters: a trailing newline or space from a `.env` line otherwise
+ * reaches Google's token endpoint and comes back as `invalid_client`.
+ */
+export const googleClientCredentials = (): { clientId: string; clientSecret: string } | null => {
   const e = getEnv();
-  return Boolean(e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET);
+  const clientId = e.GOOGLE_CLIENT_ID?.trim() ?? '';
+  const clientSecret = e.GOOGLE_CLIENT_SECRET?.trim() ?? '';
+  return clientId && clientSecret ? { clientId, clientSecret } : null;
 };
+
+export const googleContactsConfigured = () => googleClientCredentials() !== null;
 
 export const pushConfigured = () => {
   const e = getEnv();

@@ -39,6 +39,11 @@ const GOOGLE_CALLBACK_ERRORS: Record<string, string> = {
   state_mismatch: 'The sign-in response did not match this browser. Try connecting again.',
   session: 'Your TaskTick session ended during sign-in. Sign in and try again.',
   exchange_failed: 'Google sign-in failed while exchanging the authorization code. Try again.',
+  token_exchange_failed: 'Google rejected the authorization code exchange.',
+  profile_failed: 'Google did not return your account profile.',
+  no_refresh_token:
+    'Google did not return a refresh token. Remove TaskTick from your Google account permissions and connect again.',
+  store_failed: 'The server could not save the Google connection. Check the server logs.',
 };
 
 /** "Mar 11" — built from the YYYY-MM-DD parts so no timezone can shift it. */
@@ -193,14 +198,17 @@ export function BirthdaysSection() {
       });
     } else {
       const reason = params.get('googleError') ?? '';
+      const detail = params.get('googleDetail');
+      const base = GOOGLE_CALLBACK_ERRORS[reason] ?? 'Try connecting again.';
       toast({
         title: 'Could not connect Google Contacts',
-        description: GOOGLE_CALLBACK_ERRORS[reason] ?? 'Try connecting again.',
+        description: detail ? `${base} ${detail}` : base,
         variant: 'error',
       });
     }
     params.delete('google');
     params.delete('googleError');
+    params.delete('googleDetail');
     const query = params.toString();
     window.history.replaceState(
       null,
