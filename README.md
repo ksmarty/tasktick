@@ -347,14 +347,18 @@ Birthdays are read from two kinds of contact source:
   `.env.example`). Leaving both unset hides nothing else — the card simply says
   Google Contacts is not configured.
 
-**Settings → Integrations → Birthdays** lists upcoming birthdays (today and the
-next days first, with age when the contact card has a birth year) and a **Sync
-now** button. `BDAY` values in `YYYY-MM-DD`, `YYYYMMDD`, `--MM-DD` and Apple's
-`X-APPLE-OMIT-YEAR`/1604 form are all understood; a card without a birth year
-still shows the month and day.
+**Settings → Integrations → Birthdays** shows each connected source with its
+birthday count, last sync and any error, the Google connect/disconnect
+controls, and a **Show birthdays on the task list** toggle (off by default). It
+does not list individual birthdays. `BDAY` values in `YYYY-MM-DD`, `YYYYMMDD`,
+`--MM-DD` and Apple's `X-APPLE-OMIT-YEAR`/1604 form are all understood; a card
+without a birth year still shows the month and day.
 
 Synced birthdays appear as all-day yearly events in a derived, **read-only**
-local calendar named **Birthdays** — hidden only by toggling the calendar off.
+local calendar named **Birthdays**, visible on the calendar view. Turning the
+task-list toggle on sets that calendar's `showInTasks` flag so upcoming
+birthdays are also listed on the task list alongside tasks; turning it off
+hides them there again without removing the calendar.
 A 29 February birthday recurs on the last day of February (`BYMONTHDAY=-1`), so
 non-leap years show 28 February. Contacts without a birthday are skipped, and a
 contact removed from the address book removes its event. Contact sync rides the

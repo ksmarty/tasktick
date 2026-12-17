@@ -534,6 +534,11 @@ export interface UserSettings {
    * nowhere — it is on unless the user turns it off.
    */
   compactTimes: boolean;
+  /**
+   * Show the derived Birthdays calendar's yearly events in the task list.
+   * Off by default; controlled from the Birthdays section of Integrations.
+   */
+  showBirthdaysInTasks: boolean;
   defaultListId: string | null;
   smartListOrder: string[] | null;
   pomodoroFocus: number;

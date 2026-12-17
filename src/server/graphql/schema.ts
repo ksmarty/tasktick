@@ -519,6 +519,8 @@ export const typeDefs = /* GraphQL */ `
     timeFormat: String!
     """Whether a whole hour's minutes are dropped from the times on the task list."""
     compactTimes: Boolean!
+    """Whether birthdays from the Birthdays calendar appear on the task list."""
+    showBirthdaysInTasks: Boolean!
     defaultListId: ID
     smartListOrder: [String!]
     pomodoroFocus: Int!
@@ -911,6 +913,7 @@ export const typeDefs = /* GraphQL */ `
     accent: AccentPreference
     timeFormat: String
     compactTimes: Boolean
+    showBirthdaysInTasks: Boolean
     defaultListId: ID
     smartListOrder: [String!]
     pomodoroFocus: Int

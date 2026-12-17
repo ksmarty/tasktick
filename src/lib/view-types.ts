@@ -224,6 +224,7 @@ export interface BirthdaysPayload {
   birthdays: BirthdayItem[];
   accounts: BirthdaySource[];
   google: GoogleContactsStatus;
+  showBirthdaysInTasks: boolean;
 }
 
 /** Response of `POST /api/birthdays/sync`. */

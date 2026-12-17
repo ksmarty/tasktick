@@ -5,30 +5,41 @@
  * optional Google Contacts connection (OAuth, People API).
  *
  * The sync itself is server-side (scheduler tick + the "Sync now" button here);
- * this card is the read side: upcoming birthdays soonest first, per source
- * whether the contact pull succeeded or why it did not, and the Google
- * connect/disconnect controls.
+ * this card is the read side: per source whether the contact pull succeeded or
+ * why it did not, the Google connect/disconnect controls, and the switch that
+ * decides whether the derived Birthdays calendar appears on the task list.
  */
 import { useEffect } from 'react';
 import { ReloadIcon } from '@svg-animated-icons/react/reload';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { useToast } from '@/components/app/Toast';
 import { api } from '@/lib/api-client';
 import { affectsFor } from '@/lib/offline-rules';
 import { useMutation, useResource } from '@/lib/store';
 import { SettingsGroup, SettingsRow } from './SettingsGroup';
 import type {
-  BirthdayItem,
   BirthdaysPayload,
   BirthdaysSyncPayload,
   BirthdaySource,
   GoogleContactsStatus,
 } from '@/lib/view-types';
+import type { UserSettings } from '@/lib/types';
 
 const BIRTHDAYS_SYNC_AFFECTS: string[] = affectsFor('POST', '/api/birthdays/sync');
 const GOOGLE_DISCONNECT_AFFECTS: string[] = affectsFor('POST', '/api/birthdays/google/disconnect');
+/** A settings write can move the Birthdays calendar row, so the task list has to refetch too. */
+const BIRTHDAYS_TASKS_SETTING_AFFECTS: string[] = [
+  ...new Set([
+    ...affectsFor('PATCH', '/api/settings'),
+    '/api/birthdays',
+    '/api/calendars',
+    '/api/calendar/items',
+  ]),
+];
 
 const GOOGLE_CALLBACK_ERRORS: Record<string, string> = {
   not_configured: 'Google Contacts is not configured on this server (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).',
@@ -45,20 +56,6 @@ const GOOGLE_CALLBACK_ERRORS: Record<string, string> = {
     'Google did not return a refresh token. Remove TaskTick from your Google account permissions and connect again.',
   store_failed: 'The server could not save the Google connection. Check the server logs.',
 };
-
-/** "Mar 11" — built from the YYYY-MM-DD parts so no timezone can shift it. */
-function dateLabel(item: Pick<BirthdayItem, 'nextOccurrence'>): string {
-  const [year, month, day] = item.nextOccurrence.split('-').map(Number);
-  if (!year || !month || !day) return item.nextOccurrence;
-  const date = new Date(Date.UTC(year, month - 1, day));
-  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' });
-}
-
-function awayLabel(daysAway: number): string {
-  if (daysAway <= 0) return 'Today';
-  if (daysAway === 1) return 'Tomorrow';
-  return `In ${daysAway} days`;
-}
 
 function sinceLabel(ms: number | null): string {
   if (!ms) return 'Never synced';
@@ -184,6 +181,16 @@ export function BirthdaysSection() {
     },
   );
 
+  const persist = useMutation(
+    async (patch: Partial<Pick<UserSettings, 'showBirthdaysInTasks'>>) =>
+      api.patch<UserSettings>('/api/settings', patch),
+    {
+      invalidates: BIRTHDAYS_TASKS_SETTING_AFFECTS,
+      onError: (message) =>
+        toast({ title: 'Could not update birthday visibility', description: message, variant: 'error' }),
+    },
+  );
+
   // Result of the OAuth round-trip lands back here as ?google=connected or
   // ?google=error&googleError=..., report it once and clean the URL.
   useEffect(() => {
@@ -219,10 +226,10 @@ export function BirthdaysSection() {
   }, []);
 
   const data = resource.data;
-  const birthdays = data?.birthdays ?? [];
   const accounts = data?.accounts ?? [];
   const google = data?.google;
   const hasSources = accounts.length > 0;
+  const showBirthdaysInTasks = data?.showBirthdaysInTasks ?? false;
 
   return (
     <SettingsGroup
@@ -244,39 +251,47 @@ export function BirthdaysSection() {
       {google && !google.connected ? <GoogleConnectRow google={google} /> : null}
       {resource.isInitialLoading ? (
         <Skeleton className="h-24 w-full" />
-      ) : birthdays.length === 0 ? (
-        <SettingsRow stacked>
-          <span className="block text-sm">No birthdays yet</span>
-          <span className="block text-xs text-muted-foreground">
-            {!hasSources
-              ? 'Connect Google Contacts above or a CalDAV account; birthdays are read from your contacts.'
-              : 'None of the contacts in your connected sources have a birthday in their contact card.'}
-          </span>
-        </SettingsRow>
       ) : (
-        birthdays.map((birthday) => (
-          <SettingsRow key={birthday.id}>
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-sm">{birthday.displayName}</span>
-              <span className="text-xs text-muted-foreground">
-                {dateLabel(birthday)}
-                {birthday.turningAge !== null ? ` · Turns ${birthday.turningAge}` : ''}
+        <>
+          {accounts.length === 0 ? (
+            <SettingsRow stacked>
+              <span className="block text-sm">No contact sources yet</span>
+              <span className="block text-xs text-muted-foreground">
+                {google?.configured
+                  ? 'Connect Google Contacts above or a CalDAV account to pull birthdays from your contacts.'
+                  : 'Connect a CalDAV account above to pull birthdays from your contacts.'}
               </span>
+            </SettingsRow>
+          ) : (
+            accounts.map((source) => (
+              <SourceRow
+                key={source.accountId}
+                source={source}
+                onDisconnectGoogle={source.provider === 'google' ? () => void disconnect.run() : undefined}
+                disconnecting={disconnect.isPending}
+              />
+            ))
+          )}
+          <SettingsRow>
+            <div className="min-w-0 flex-1">
+              <Label htmlFor="settings-birthdays-in-tasks" className="block">
+                Show birthdays on the task list
+              </Label>
+              <p className="pt-0.5 text-xs text-muted-foreground">
+                Adds upcoming birthdays from the Birthdays calendar to the task list alongside your
+                tasks.
+              </p>
             </div>
-            <Badge variant={birthday.daysAway <= 0 ? 'default' : 'secondary'}>
-              {awayLabel(birthday.daysAway)}
-            </Badge>
+            <Switch
+              id="settings-birthdays-in-tasks"
+              aria-label="Show birthdays on the task list"
+              checked={showBirthdaysInTasks}
+              disabled={persist.isPending}
+              onCheckedChange={(next) => void persist.run({ showBirthdaysInTasks: next })}
+            />
           </SettingsRow>
-        ))
+        </>
       )}
-      {accounts.map((source) => (
-        <SourceRow
-          key={source.accountId}
-          source={source}
-          onDisconnectGoogle={source.provider === 'google' ? () => void disconnect.run() : undefined}
-          disconnecting={disconnect.isPending}
-        />
-      ))}
     </SettingsGroup>
   );
 }

@@ -69,6 +69,7 @@ export interface BirthdaysOverview {
   birthdays: BirthdayDto[];
   accounts: BirthdaySourceDto[];
   google: GoogleContactsStatusDto;
+  showBirthdaysInTasks: boolean;
 }
 
 export type ContactsSyncOutcome =
@@ -256,6 +257,7 @@ export async function getBirthdaysOverview(userId: string, now: number = Date.no
       connected: googleAccounts.length > 0,
       email: googleAccounts[0]?.email ?? null,
     },
+    showBirthdaysInTasks: settings.showBirthdaysInTasks,
   };
 }
 
@@ -303,6 +305,7 @@ export async function reconcileBirthdayCalendar(userId: string, now: number = Da
   const db = getDb();
   const settings = await getSettings(userId);
   const zone = settings.timezone;
+  const showInTasks = settings.showBirthdaysInTasks;
   const today = todayIn(zone);
   const calendarId = birthdayCalendarId(userId);
   const caldavRows = await db.select().from(birthdays).where(eq(birthdays.userId, userId));
@@ -334,7 +337,7 @@ export async function reconcileBirthdayCalendar(userId: string, now: number = Da
         timezone: zone,
         provider: 'local',
         isVisible: true,
-        showInTasks: false,
+        showInTasks,
         isDefault: false,
         readOnly: true,
         sortOrder: 'zz',
@@ -343,10 +346,14 @@ export async function reconcileBirthdayCalendar(userId: string, now: number = Da
         updatedAt: now,
         deletedAtMs: null,
       });
-    } else if (existingCalendar.deletedAtMs !== null || !existingCalendar.readOnly) {
+    } else if (
+      existingCalendar.deletedAtMs !== null ||
+      !existingCalendar.readOnly ||
+      existingCalendar.showInTasks !== showInTasks
+    ) {
       await tx
         .update(calendars)
-        .set({ deletedAtMs: null, readOnly: true, updatedAt: now })
+        .set({ deletedAtMs: null, readOnly: true, showInTasks, updatedAt: now })
         .where(eq(calendars.id, calendarId));
     }
 

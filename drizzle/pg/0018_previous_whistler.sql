@@ -1,0 +1,1 @@
+ALTER TABLE "user_settings" ADD COLUMN "show_birthdays_in_tasks" boolean DEFAULT false NOT NULL;

@@ -21,6 +21,7 @@ import {
   removeBirthdaysForAccount,
   syncAccountContacts,
 } from '@/server/services/birthdays';
+import { updateSettings } from '@/server/repos/settings';
 import { syncAllDueContacts } from '@/server/sync/scheduler';
 import { disposeTempDatabase, seedAccount, useTempDatabase, type SeededAccount } from './sync-helpers';
 
@@ -473,5 +474,30 @@ describe('birthday sync and projection', () => {
     await getDb().delete(birthdays).where(and(eq(birthdays.userId, account.userId), eq(birthdays.accountId, account.accountId)));
     await reconcileBirthdayCalendar(account.userId, 2000);
     expect(await calendarRows()).toHaveLength(0);
+  });
+
+  it('reflects the showBirthdaysInTasks setting on the Birthdays calendar and keeps it across syncs', async () => {
+    vi.stubGlobal('fetch', cardDavFetch([ada]).impl);
+    await syncAccountContacts(account.accountId, 1000);
+    expect((await calendarRows())[0]!.showInTasks).toBe(false);
+    expect((await getBirthdaysOverview(account.userId)).showBirthdaysInTasks).toBe(false);
+
+    await updateSettings(account.userId, { showBirthdaysInTasks: true });
+    expect((await getBirthdaysOverview(account.userId)).showBirthdaysInTasks).toBe(true);
+    expect((await calendarRows())[0]!.showInTasks).toBe(true);
+
+    // A later sync keeps the user's choice rather than resetting it to the default.
+    await syncAccountContacts(account.accountId, 2000);
+    expect((await calendarRows())[0]!.showInTasks).toBe(true);
+
+    await updateSettings(account.userId, { showBirthdaysInTasks: false });
+    expect((await calendarRows())[0]!.showInTasks).toBe(false);
+  });
+
+  it('applies the setting when the Birthdays calendar is created after the toggle', async () => {
+    await updateSettings(account.userId, { showBirthdaysInTasks: true });
+    vi.stubGlobal('fetch', cardDavFetch([ada]).impl);
+    await syncAccountContacts(account.accountId, 1000);
+    expect((await calendarRows())[0]!.showInTasks).toBe(true);
   });
 });

@@ -4,7 +4,7 @@
  */
 import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm';
 import { getDb } from '../db';
-import { focusSessions, icalTokens, pushSubscriptions, taskCompletions, tasks, userSettings } from '../db/schema';
+import { calendars, focusSessions, icalTokens, pushSubscriptions, taskCompletions, tasks, userSettings } from '../db/schema';
 import { newId, randomToken, encryptField, decryptField } from '../crypto';
 import { asAccentPreference } from '@/lib/colors';
 import { getEnv } from '@/lib/env';
@@ -22,6 +22,7 @@ export const DEFAULT_SETTINGS: UserSettings = {
   accent: 'blue',
   timeFormat: '24h',
   compactTimes: true,
+  showBirthdaysInTasks: false,
   defaultListId: null,
   smartListOrder: null,
   pomodoroFocus: 25,
@@ -52,6 +53,7 @@ function rowToSettings(row: typeof userSettings.$inferSelect): UserSettings {
     accent: asAccentPreference(row.accent),
     timeFormat: row.timeFormat === '12h' ? '12h' : '24h',
     compactTimes: row.compactTimes,
+    showBirthdaysInTasks: row.showBirthdaysInTasks,
     defaultListId: row.defaultListId,
     smartListOrder: row.smartListOrder,
     pomodoroFocus: row.pomodoroFocus,
@@ -101,6 +103,7 @@ export async function updateSettings(userId: string, input: SettingsUpdate): Pro
   if (input.accent !== undefined) patch.accent = input.accent;
   if (input.timeFormat !== undefined) patch.timeFormat = input.timeFormat;
   if (input.compactTimes !== undefined) patch.compactTimes = input.compactTimes;
+  if (input.showBirthdaysInTasks !== undefined) patch.showBirthdaysInTasks = input.showBirthdaysInTasks;
   if (input.defaultListId !== undefined) patch.defaultListId = input.defaultListId;
   if (input.smartListOrder !== undefined) patch.smartListOrder = input.smartListOrder;
   if (input.pomodoroFocus !== undefined) patch.pomodoroFocus = clamp(input.pomodoroFocus, 1, 180);
@@ -122,6 +125,15 @@ export async function updateSettings(userId: string, input: SettingsUpdate): Pro
   }
 
   await db.update(userSettings).set(patch).where(eq(userSettings.userId, userId));
+  // The task list reads the Birthdays calendar's `showInTasks` flag, so flipping
+  // the preference has to move the existing calendar row in the same write.
+  // The id matches `birthdayCalendarId()` in services/birthdays.ts.
+  if (input.showBirthdaysInTasks !== undefined) {
+    await db
+      .update(calendars)
+      .set({ showInTasks: input.showBirthdaysInTasks, updatedAt: Date.now() })
+      .where(and(eq(calendars.id, `birthdays:${userId}`), eq(calendars.userId, userId)));
+  }
   void current;
   return getSettings(userId);
 }

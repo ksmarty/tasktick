@@ -193,6 +193,8 @@ export const userSettings = pgTable(
      * rather than `09:00`. A time with minutes keeps them.
      */
     compactTimes: boolean('compact_times').notNull().default(true),
+    /** Show the derived Birthdays calendar's events in the task list. */
+    showBirthdaysInTasks: boolean('show_birthdays_in_tasks').notNull().default(false),
     defaultListId: text('default_list_id'),
     /** Index into the "smart list" order array; JSON. */
     smartListOrder: jsonb('smart_list_order').$type<string[]>(),

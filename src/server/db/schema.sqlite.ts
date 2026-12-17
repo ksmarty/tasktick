@@ -179,6 +179,10 @@ export const userSettings = sqliteTable(
      * rather than `09:00`. A time with minutes keeps them.
      */
     compactTimes: integer('compact_times', { mode: 'boolean' }).notNull().default(true),
+    /** Show the derived Birthdays calendar's events in the task list. */
+    showBirthdaysInTasks: integer('show_birthdays_in_tasks', { mode: 'boolean' })
+      .notNull()
+      .default(false),
     defaultListId: text('default_list_id'),
     /** Index into the "smart list" order array; JSON. */
     smartListOrder: text('smart_list_order', { mode: 'json' }).$type<string[]>(),
