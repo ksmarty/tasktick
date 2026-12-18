@@ -470,13 +470,19 @@ export async function updateEvent(
       timezone: zone,
     };
 
-    // An edited clock time on an all-day event promotes it to a timed event.
-    if (input.startTime) {
+    // Wall-clock-only callers (promoting an all-day event, or an API client
+    // speaking `startTime`/`endTime`) need their instants resolved here. When
+    // the caller supplies absolute instants they are authoritative: recomputing
+    // `endMs` from `endTime` on the start day discarded a next-day end and
+    // `resolveSpan` then clamped the overnight event to one minute.
+    const hasAbsoluteSpan = input.startMs !== undefined || input.endMs !== undefined;
+    if (input.startTime && !hasAbsoluteSpan) {
       const day = merged.startDate ?? (merged.startMs ? toDateOnly(merged.startMs, zone) : null);
       if (day) {
         merged.isAllDay = false;
         merged.startMs = combineDateAndTime(day, input.startTime, zone);
-        merged.endMs = input.endTime ? combineDateAndTime(day, input.endTime, zone) : merged.startMs + 60 * 60 * 1000;
+        const endDay = merged.endDate ?? day;
+        merged.endMs = input.endTime ? combineDateAndTime(endDay, input.endTime, zone) : merged.startMs + 60 * 60 * 1000;
       }
     }
 

@@ -9,7 +9,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { newId } from '@/server/crypto';
 import { calendarEvents, calendars } from '@/server/db/schema';
-import { createEvent, deleteEvent, getEvent } from '@/server/repos/calendars';
+import { createEvent, deleteEvent, getEvent, updateEvent } from '@/server/repos/calendars';
 import { openSyncDb } from '@/server/sync/engine';
 import { disposeTempDatabase, seedCalendar, seedAccount, useTempDatabase } from './sync-helpers';
 
@@ -152,6 +152,56 @@ describe('a timed event has a length', () => {
     const event = await createEvent(userId, { calendarId, summary: 'Review', startMs, endMs }, ZONE);
 
     expect(event.endMs).toBe(endMs);
+  });
+
+  it('keeps an overnight end when the editor updates the same span', async () => {
+    const { userId, calendarId } = await localCalendar();
+    const zone = 'America/New_York';
+    const startMs = Date.parse('2026-12-18T22:00:00-05:00');
+    const endMs = Date.parse('2026-12-19T01:00:00-05:00');
+    const body = {
+      calendarId,
+      summary: 'Late shift',
+      startMs,
+      endMs,
+      startDate: '2026-12-18',
+      endDate: '2026-12-19',
+      startTime: '22:00',
+      endTime: '01:00',
+      isAllDay: false,
+      timezone: zone,
+    };
+    const created = await createEvent(userId, body, zone);
+    expect(created.endMs! - created.startMs!).toBe(3 * 60 * 60 * 1000);
+
+    const updated = await updateEvent(userId, created.id, body, zone);
+
+    expect(updated?.startMs).toBe(startMs);
+    expect(updated?.endMs).toBe(endMs);
+    expect(updated?.endDate).toBe('2026-12-19');
+  });
+
+  it('keeps the next day when a clock-only edit names an end time overnight', async () => {
+    const { userId, calendarId } = await localCalendar();
+    const zone = 'America/New_York';
+    const startMs = Date.parse('2026-12-18T22:00:00-05:00');
+    const endMs = Date.parse('2026-12-19T01:00:00-05:00');
+    const created = await createEvent(
+      userId,
+      { calendarId, summary: 'Late shift', startMs, endMs, startDate: '2026-12-18', endDate: '2026-12-19', isAllDay: false, timezone: zone },
+      zone,
+    );
+
+    const updated = await updateEvent(
+      userId,
+      created.id,
+      { startTime: '22:30', endTime: '01:30' },
+      zone,
+    );
+
+    expect(updated?.startMs).toBe(Date.parse('2026-12-18T22:30:00-05:00'));
+    expect(updated?.endMs).toBe(Date.parse('2026-12-19T01:30:00-05:00'));
+    expect(updated?.endDate).toBe('2026-12-19');
   });
 });
 
