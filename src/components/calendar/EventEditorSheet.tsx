@@ -91,6 +91,7 @@ import { AttachmentsSection } from '@/components/attachments/AttachmentsSection'
 import type { Calendar as CalendarRecord, CalendarEvent, DateOnly, TimeOnly } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { CalendarCombobox } from './CalendarCombobox';
+import { withEndTime, withStartTime } from './clock-span';
 import { minuteToTime } from './geometry';
 import {
   PRESET_REMINDER_MINUTES,
@@ -345,6 +346,11 @@ interface Draft {
   startDate: DateOnly;
   /** The *inclusive* last day, which is what a human picks in a date picker. */
   endDate: DateOnly;
+  /**
+   * True when `endDate` is the day after `startDate` only because the clocks
+   * wrap midnight; a time edit can then take that day back, a picked date stays.
+   */
+  endDateAuto: boolean;
   startTime: TimeOnly;
   endTime: TimeOnly;
   location: string;
@@ -363,14 +369,18 @@ function buildDraft(
 ): Draft {
   if (!event) {
     const calendarId = filter?.id ?? defaults.calendarId ?? calendars.find((c) => c.isDefault)?.id ?? calendars[0]?.id ?? '';
+    // A slot late enough that an hour runs past midnight arrives as endMinute
+    // 1440: midnight is 00:00 on the following day, not an end on this one.
+    const wrapsMidnight = defaults.endMinute >= 24 * 60;
     return {
       title: '',
       calendarId,
       allDay: false,
       startDate: defaults.date,
-      endDate: defaults.date,
+      endDate: wrapsMidnight ? addDaysToDateOnly(defaults.date, 1, zone) : defaults.date,
+      endDateAuto: wrapsMidnight,
       startTime: minuteToTime(defaults.startMinute),
-      endTime: minuteToTime(defaults.endMinute),
+      endTime: minuteToTime(defaults.endMinute % (24 * 60)),
       location: '',
       notes: '',
       repeatId: 'none',
@@ -392,6 +402,7 @@ function buildDraft(
     allDay: event.isAllDay,
     startDate,
     endDate,
+    endDateAuto: false,
     startTime: event.startMs ? timeIn(event.startMs, zone) : '09:00',
     endTime: event.endMs ? timeIn(event.endMs, zone) : '10:00',
     location: event.location ?? '',
@@ -682,7 +693,7 @@ function EventForm({
                 id="event-start-time"
                 label="Start time"
                 value={draft.startTime}
-                onChange={(time) => patch({ startTime: time })}
+                onChange={(time) => patch(withStartTime(draft, time, prefs.zone))}
               />
             ) : null}
 
@@ -693,14 +704,14 @@ function EventForm({
               zone={prefs.zone}
               weekStartsOn={weekStartsOn}
               minDate={draft.startDate}
-              onChange={(date) => patch({ endDate: date })}
+              onChange={(date) => patch({ endDate: date, endDateAuto: false })}
             />
             {!draft.allDay ? (
               <TimeField
                 id="event-end-time"
                 label="End time"
                 value={draft.endTime}
-                onChange={(time) => patch({ endTime: time })}
+                onChange={(time) => patch(withEndTime(draft, time, prefs.zone))}
               />
             ) : null}
           </div>
