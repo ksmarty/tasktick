@@ -3,7 +3,7 @@
  * and an in-memory `CalDavClient`. Nothing here touches the network: the fake
  * owns the "server" side, the real transport codec owns the iCalendar text.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { resetEnvCache } from '@/lib/env';
 import { CalDavAuthError, CalDavError, serializeEvent, serializeTodo } from '@/server/caldav';
@@ -355,6 +355,45 @@ describe('pull', () => {
     const task = await getTaskRow(taskId);
     expect(task.deletedAtMs).toBeGreaterThan(0);
     expect(task.syncState).toBe('synced');
+  });
+});
+
+describe('malformed remote objects', () => {
+  it('does not repeat the same malformed-object warning forever, but logs it again when the body changes', async () => {
+    const account = await seedAccount();
+    await seedCalendar(account, { remoteHref: HOME });
+    const nullHref = `${HOME}null.ics`;
+    const client = fakeServer();
+    const malformed = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nDTSTART:20240305T100000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n';
+    client.seedObject(nullHref, malformed, '"bad-1"');
+    setCalDavClientFactory(() => client);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const first = await syncAccount(account.accountId, { kind: 'full' });
+      expect(first.status).toBe('success');
+      expect(first.pulled).toBe(2);
+      expect(warn.mock.calls.filter(([line]) => typeof line === 'string' && line.startsWith('[sync]') && line.includes('skipped ' + nullHref + ':') && line.includes('without UID'))).toHaveLength(1);
+
+      const second = await syncAccount(account.accountId, { kind: 'full' });
+      expect(second.status).toBe('success');
+      expect(warn.mock.calls.filter(([line]) => typeof line === 'string' && line.includes('skipped ' + nullHref + ':') && line.includes('without UID'))).toHaveLength(1);
+
+      client.seedObject(nullHref, malformed.replace('VERSION:2.0', 'VERSION:2.1'), '"bad-2"');
+      const third = await syncAccount(account.accountId, { kind: 'full' });
+      expect(third.status).toBe('success');
+      expect(warn.mock.calls.filter(([line]) => typeof line === 'string' && line.includes('skipped ' + nullHref + ':') && line.includes('without UID'))).toHaveLength(2);
+
+      client.seedObject(nullHref, serializeEvent({ uid: 'fixed', summary: 'Fixed', startMs: Date.parse('2024-03-05T10:00:00Z'), endMs: Date.parse('2024-03-05T10:30:00Z'), timezone: 'UTC' }), '"good"');
+      const fourth = await syncAccount(account.accountId, { kind: 'full' });
+      expect(fourth.pulled).toBe(1);
+      client.removeObject(nullHref);
+      await syncAccount(account.accountId, { kind: 'full' });
+      client.seedObject(nullHref, malformed, '"bad-3"');
+      await syncAccount(account.accountId, { kind: 'full' });
+      expect(warn.mock.calls.filter(([line]) => typeof line === 'string' && line.includes('skipped ' + nullHref + ':') && line.includes('without UID'))).toHaveLength(3);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

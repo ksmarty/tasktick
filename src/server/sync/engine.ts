@@ -163,6 +163,53 @@ function isNotFound(error: unknown): boolean {
   return error instanceof CalDavNotFoundError || hasHttpStatus(error, 404);
 }
 
+/**
+ * Malformed remote objects are retried on every pull (a full enumeration cannot
+ * know that the previous parse failed), so an unconditional warning turns one
+ * bad iCloud placeholder into a line per scheduler tick forever. Remember the
+ * last reported failure per calendar/href and log it again only when the body
+ * changes or after it succeeds or disappears.
+ */
+const SKIPPED_WARNING_LIMIT = 1000;
+const skippedWarnings = new Map<string, string>();
+
+function skippedWarningKey(calendarId: string, href: string): string {
+  return `${calendarId}\n${href}`;
+}
+
+function warnSkippedRemote(
+  calendar: CalendarRow,
+  remote: RemoteObject,
+  error: unknown,
+  secrets: readonly string[],
+): void {
+  const message = describeError(error, secrets);
+  const key = skippedWarningKey(calendar.id, remote.href);
+  const signature = `${remote.etag ?? ''}\n${message}`;
+  if (skippedWarnings.get(key) === signature) return;
+  skippedWarnings.delete(key);
+  skippedWarnings.set(key, signature);
+  while (skippedWarnings.size > SKIPPED_WARNING_LIMIT) {
+    const oldest = skippedWarnings.keys().next().value;
+    if (oldest === undefined) break;
+    skippedWarnings.delete(oldest);
+  }
+  console.warn(`[sync] ${calendar.name}: skipped ${remote.href}: ${message}`);
+}
+
+function clearSkippedWarning(calendarId: string, href: string): void {
+  skippedWarnings.delete(skippedWarningKey(calendarId, href));
+}
+
+function clearAbsentSkippedWarnings(calendarId: string, presentHrefs: Set<string>): void {
+  const prefix = `${calendarId}\n`;
+  for (const key of [...skippedWarnings.keys()]) {
+    if (key.startsWith(prefix) && !presentHrefs.has(key.slice(prefix.length))) {
+      skippedWarnings.delete(key);
+    }
+  }
+}
+
 /* -------------------------------------------------------------------------- */
 /* run context                                                                */
 /* -------------------------------------------------------------------------- */
@@ -654,16 +701,21 @@ async function pullCalendar(ctx: RunContext, calendar: CalendarRow, href: string
     );
   }
 
+  const seenHrefs = authoritative ? new Set(changed.map((o) => o.href)) : null;
   for (const remote of batch) {
     try {
       await applyRemoteObject(ctx, calendar, remote);
+      clearSkippedWarning(calendar.id, remote.href);
     } catch (error) {
       // One malformed payload must not abort the collection.
-      console.warn(`[sync] ${calendar.name}: skipped ${remote.href}: ${describeError(error, ctx.secrets)}`);
+      warnSkippedRemote(calendar, remote, error, ctx.secrets);
     }
   }
 
-  await applyRemoteDeletions(ctx, calendar, deletedHrefs, authoritative ? new Set(changed.map((o) => o.href)) : null);
+  for (const href of deletedHrefs) clearSkippedWarning(calendar.id, href);
+  if (seenHrefs) clearAbsentSkippedWarnings(calendar.id, seenHrefs);
+
+  await applyRemoteDeletions(ctx, calendar, deletedHrefs, seenHrefs);
 
   const ctag = await client.getCtag(href).catch(() => null);
   await db
