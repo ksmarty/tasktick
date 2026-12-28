@@ -746,6 +746,7 @@ export async function createTask(
 
   await replaceTags(userId, id, tagIds, executor);
   await replaceReminders(userId, id, input.reminders ?? [], due.dueAtMs, due.dueDate, zone, executor);
+  if (input.parentId) await refreshParentStatus(userId, input.parentId);
 
   const created = await getTask(userId, id, executor);
   if (!created) throw new Error('Task insert did not persist');

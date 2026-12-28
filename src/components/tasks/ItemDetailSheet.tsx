@@ -107,8 +107,10 @@ import { PersonIcon } from '@svg-animated-icons/react/person';
 import { TimerIcon } from '@svg-animated-icons/react/timer';
 import { Folder, MapPin, Tag as TagIcon } from 'lucide-react';
 import { Drawer } from '@/components/godui/drawer';
+import { useToast } from '@/components/app/Toast';
 import { AttachmentsSection } from '@/components/attachments/AttachmentsSection';
 import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
 import { accentHex } from '@/lib/colors';
 import { formatDateTime, formatTime, humanDuration, relativeDayLabel, toDateOnly } from '@/lib/dates';
 import { linkify } from '@/lib/linkify';
@@ -117,9 +119,11 @@ import { readPlaceCache, writePlaceCache, type CachedPlace } from '@/lib/place-c
 import { describeRRule } from '@/lib/rrule';
 import { api, errorMessage } from '@/lib/api-client';
 import { useResource } from '@/lib/store';
-import type { AccentColor, Attendee, CalendarEvent, CalendarItem, Reminder, Task } from '@/lib/types';
+import type { AccentColor, Attendee, CalendarEvent, CalendarItem, Reminder, SubTask, Task } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { priorityColor, priorityLabel } from './priority';
+import { SubTaskList } from './SubTaskList';
+import { useTaskActions } from './useTaskActions';
 import { describeReminders } from './ReminderPicker';
 import { dueLabel, type DueTone } from './TaskMeta';
 
@@ -475,20 +479,49 @@ function TaskDetails({
   listColor,
   zone,
   timeFormat,
+  readOnly,
+  open,
 }: {
   task: Task;
   listName: string | null;
   listColor: AccentColor | null;
   zone: string;
   timeFormat: '12h' | '24h';
+  readOnly: boolean;
+  open: boolean;
 }) {
+  const actions = useTaskActions(zone);
+  const { toast } = useToast();
+  const [subtasksOpen, setSubtasksOpen] = useState<boolean | null>(null);
   const due = dueLabel(task, zone, timeFormat);
   const tags = task.tags ?? [];
   const subtasks = task.subtasks ?? [];
+  const showSubtasks = subtasksOpen ?? subtasks.length > 0;
   const reminders = task.reminders ?? [];
   const start = taskStartLabel(task, zone, timeFormat);
   const repeats = recurrenceText(task.recurrenceRule, task.recurrenceMode);
   const status = taskStatusLabel(task.status);
+
+  useEffect(() => {
+    setSubtasksOpen(null);
+  }, [task.id, open]);
+
+  const toggleSubtask = (subtask: SubTask) => {
+    const wasCompleted = subtask.status === 'completed';
+    void actions.complete(subtask, wasCompleted).then((result) => {
+      if (!result || wasCompleted) return;
+      toast({
+        title: 'Subtask completed',
+        description: subtask.title,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void actions.complete(subtask, true);
+          },
+        },
+      });
+    });
+  };
 
   return (
     <>
@@ -584,28 +617,62 @@ function TaskDetails({
         </Block>
       ) : null}
 
-      {subtasks.length ? (
-        <Block label="Subtasks">
-          <ul className="flex flex-col gap-1.5">
-            {subtasks.map((subtask) => {
-              const done = subtask.status === 'completed';
-              return (
-                <li key={subtask.id} className="flex items-center gap-2 text-sm">
-                  <span
-                    aria-hidden
-                    className={cn('inline-flex shrink-0', done ? 'text-primary' : 'text-muted-foreground/60')}
-                  >
-                    {done ? <CheckIcon className="text-sm" /> : <DotIcon className="text-sm" />}
-                  </span>
-                  <span className={cn('min-w-0 flex-1', done && 'text-muted-foreground line-through')}>
-                    {subtask.title}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </Block>
-      ) : null}
+      {readOnly ? (
+        subtasks.length ? (
+          <Block label="Subtasks">
+            <ul className="flex flex-col gap-1.5">
+              {subtasks.map((subtask) => {
+                const done = subtask.status === 'completed';
+                return (
+                  <li key={subtask.id} className="flex items-center gap-2 text-sm">
+                    <span
+                      aria-hidden
+                      className={cn('inline-flex shrink-0', done ? 'text-primary' : 'text-muted-foreground/60')}
+                    >
+                      {done ? <CheckIcon className="text-sm" /> : <DotIcon className="text-sm" />}
+                    </span>
+                    <span className={cn('min-w-0 flex-1', done && 'text-muted-foreground line-through')}>
+                      {subtask.title}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </Block>
+        ) : null
+      ) : (
+        <div className="flex flex-col gap-2">
+          <div className="flex min-h-11 items-center gap-3">
+            <span className="text-sm text-muted-foreground">Subtasks</span>
+            <label htmlFor={`task-subtasks-${task.id}`} className="ml-auto text-sm text-muted-foreground">
+              Has subtasks
+            </label>
+            <Switch
+              id={`task-subtasks-${task.id}`}
+              aria-label="Has subtasks"
+              size="sm"
+              checked={showSubtasks}
+              onCheckedChange={setSubtasksOpen}
+            />
+          </div>
+          {showSubtasks ? (
+            <SubTaskList
+              subtasks={subtasks}
+              disabled={!actions.online}
+              onToggle={toggleSubtask}
+              onRename={(subtask, nextTitle) => {
+                void actions.patch(subtask.id, { title: nextTitle });
+              }}
+              onDelete={(subtask) => {
+                void actions.remove(subtask.id);
+              }}
+              onAdd={async (nextTitle) => {
+                await actions.create({ title: nextTitle, parentId: task.id, listId: task.listId });
+              }}
+            />
+          ) : null}
+        </div>
+      )}
     </>
   );
 }
@@ -782,7 +849,18 @@ export function ItemDetailSheet({
   onEdit,
 }: ItemDetailSheetProps) {
   const item = task ?? event ?? null;
-  const title = item?.title ?? '';
+  /*
+   * A task's detail is a live read from the same endpoint the editor uses, so
+   * checking or adding a subtask in this sheet updates the parent's status and
+   * the list here without closing and reopening it. The caller's snapshot is
+   * the first paint and the fallback if the read fails.
+   */
+  const taskDetail = useResource<Task>(task?.id ? `/api/tasks/${task.id}` : null, undefined, {
+    revalidateOnFocus: false,
+    revalidateOnReconnect: false,
+  });
+  const activeTask = task ? (taskDetail.data ?? task) : null;
+  const title = activeTask?.title ?? item?.title ?? '';
 
   /*
    * The full event record, for the fields the projected `CalendarItem` does not
@@ -850,11 +928,13 @@ export function ItemDetailSheet({
         <div className="flex flex-col gap-stack pb-[max(0.25rem,env(safe-area-inset-bottom,0px))]">
           {task ? (
             <TaskDetails
-              task={task}
+              task={activeTask ?? task}
               listName={listName}
               listColor={listColor}
               zone={zone}
               timeFormat={timeFormat}
+              readOnly={isReadOnly}
+              open={open}
             />
           ) : null}
           {event ? (

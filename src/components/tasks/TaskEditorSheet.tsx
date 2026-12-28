@@ -153,6 +153,7 @@ import { TrashIcon } from '@svg-animated-icons/react/trash';
 import { ChevronRight, Flag, Folder, Link, LoaderCircle, Tag } from 'lucide-react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { useToast } from '@/components/app/Toast';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -329,6 +330,7 @@ export function TaskEditorSheet({ open, onOpenChange, task, onSaved }: TaskEdito
   const weekStartsOn = (bootstrap?.settings.weekStartsOn ?? 1) as 0 | 1;
 
   const actions = useTaskActions(zone);
+  const { toast } = useToast();
   const fullScreen = useMediaQuery('(max-width: 639px)');
 
   const [draft, setDraft] = useState<TaskPatch>({});
@@ -354,6 +356,8 @@ export function TaskEditorSheet({ open, onOpenChange, task, onSaved }: TaskEdito
   const [saveError, setSaveError] = useState<string | null>(null);
   /** The explicit Save button's own in-flight flag. */
   const [saving, setSaving] = useState(false);
+  /** Whether the subtask section is revealed; defaults on once any exist. */
+  const [subtasksOpen, setSubtasksOpen] = useState(false);
 
   // The debounce and the close-flush both need the newest values without
   // re-creating themselves on every keystroke.
@@ -372,6 +376,7 @@ export function TaskEditorSheet({ open, onOpenChange, task, onSaved }: TaskEdito
     setDateOpen(false);
     setSaveError(null);
     setManageLists(false);
+    setSubtasksOpen((task?.subtasks?.length ?? 0) > 0);
     blocked.current = false;
   }, [task?.id, open]);
 
@@ -821,30 +826,60 @@ export function TaskEditorSheet({ open, onOpenChange, task, onSaved }: TaskEdito
             <Separator />
 
             <h3 className="px-3 text-sm font-medium border border-transparent">Subtasks</h3>
-            <SubTaskList
-              subtasks={subtasks}
-              disabled={disabled}
-              onToggle={(subtask) =>
-                void actions.complete(subtask, subtask.status === 'completed').then((result) => {
-                  if (result) onSaved?.();
-                })
-              }
-              onRename={(subtask, nextTitle) =>
-                void actions.patch(subtask.id, { title: nextTitle }).then((result) => {
-                  if (result) onSaved?.();
-                })
-              }
-              onDelete={(subtask) =>
-                void actions.remove(subtask.id).then((removed) => {
-                  if (removed) onSaved?.();
-                })
-              }
-              onAdd={async (nextTitle) => {
-                if (!task) return;
-                const created = await actions.create({ title: nextTitle, parentId: task.id, listId });
-                if (created) onSaved?.();
-              }}
-            />
+            <div className="flex min-h-11 items-center gap-3 px-3 text-sm border border-transparent">
+              <label htmlFor={`editor-task-subtasks-${task?.id ?? 'new'}`} className="min-w-0 flex-1">
+                Has subtasks
+              </label>
+              <Switch
+                id={`editor-task-subtasks-${task?.id ?? 'new'}`}
+                aria-label="Has subtasks"
+                checked={subtasksOpen}
+                disabled={disabled}
+                onCheckedChange={setSubtasksOpen}
+              />
+            </div>
+            {subtasksOpen ? (
+              <SubTaskList
+                subtasks={subtasks}
+                disabled={disabled}
+                onToggle={(subtask) => {
+                  const wasCompleted = subtask.status === 'completed';
+                  void actions.complete(subtask, wasCompleted).then((result) => {
+                    if (!result) return;
+                    if (!wasCompleted) {
+                      toast({
+                        title: 'Subtask completed',
+                        description: subtask.title,
+                        action: {
+                          label: 'Undo',
+                          onClick: () => {
+                            void actions.complete(subtask, true).then((undone) => {
+                              if (undone) onSaved?.();
+                            });
+                          },
+                        },
+                      });
+                    }
+                    onSaved?.();
+                  });
+                }}
+                onRename={(subtask, nextTitle) =>
+                  void actions.patch(subtask.id, { title: nextTitle }).then((result) => {
+                    if (result) onSaved?.();
+                  })
+                }
+                onDelete={(subtask) =>
+                  void actions.remove(subtask.id).then((removed) => {
+                    if (removed) onSaved?.();
+                  })
+                }
+                onAdd={async (nextTitle) => {
+                  if (!task) return;
+                  const created = await actions.create({ title: nextTitle, parentId: task.id, listId });
+                  if (created) onSaved?.();
+                }}
+              />
+            ) : null}
 
             <Separator />
 
