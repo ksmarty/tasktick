@@ -18,6 +18,7 @@ import { ApiClientError, api, errorMessage } from '@/lib/api-client';
 import { relativeDayLabel } from '@/lib/dates';
 import { affectsFor } from '@/lib/offline-rules';
 import { useMutation, useOnline } from '@/lib/store';
+import { cacheTaskRemoved, cacheTaskSaved } from '@/lib/task-cache';
 import type { AccentColor, List, Tag, Task } from '@/lib/types';
 import type { CompleteTaskPayload } from '@/lib/view-types';
 import { useToast } from '@/components/app/Toast';
@@ -106,11 +107,13 @@ export function useTaskActions(zone: string): TaskActions {
   const completeMutation = useMutation(
     async (task: TaskRef, undo: boolean) => {
       try {
-        return await api.post<CompleteTaskPayload>(
+        const result = await api.post<CompleteTaskPayload>(
           `/api/tasks/${task.id}/complete`,
           undefined,
           undo ? { undo: 1 } : undefined,
         );
+        if (result.task) cacheTaskSaved(result.task, true);
+        return result;
       } catch (error) {
         throw writeFailure(error, 'Could not update the task');
       }
@@ -159,7 +162,9 @@ export function useTaskActions(zone: string): TaskActions {
   const createMutation = useMutation(
     async (input: CreateTaskPayload) => {
       try {
-        return await api.post<Task>('/api/tasks', input);
+        const saved = await api.post<Task>('/api/tasks', input);
+        cacheTaskSaved(saved, true);
+        return saved;
       } catch (error) {
         throw writeFailure(error, 'Could not save the task');
       }
@@ -250,7 +255,9 @@ export function useTaskActions(zone: string): TaskActions {
   const patchMutation = useMutation(
     async (id: string, input: TaskPatch) => {
       try {
-        return await api.patch<Task>(`/api/tasks/${id}`, input);
+        const saved = await api.patch<Task>(`/api/tasks/${id}`, input);
+        cacheTaskSaved(saved, false);
+        return saved;
       } catch (error) {
         throw writeFailure(error, 'Could not save your changes');
       }
@@ -261,7 +268,9 @@ export function useTaskActions(zone: string): TaskActions {
   const removeMutation = useMutation(
     async (id: string) => {
       try {
-        return await api.delete<{ deleted: boolean }>(`/api/tasks/${id}`);
+        const result = await api.delete<{ deleted: boolean }>(`/api/tasks/${id}`);
+        cacheTaskRemoved(id);
+        return result;
       } catch (error) {
         throw writeFailure(error, 'Could not delete the task');
       }

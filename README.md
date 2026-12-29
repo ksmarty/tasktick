@@ -65,8 +65,9 @@ Nextcloud. See [Calendar sync](#calendar-sync).
 ### Tasks
 
 - Lists (projects) with colours and emoji, plus a permanent Inbox
-- Nested subtasks, where a parent completes only when its children do; toggle,
-  add, check off and undo them right from the task popup or editor
+- Nested subtasks with progress on the task row and a toggle in the popup or
+  editor; add, rename, check off, undo and remove them inline, with the parent
+  kept open when the last subtask is checked
 - Priorities, tags, time estimates, spent-time tracking, pinning
 - **Natural-language quick add** — `Submit report tomorrow at 5pm #work !high @Office ~2h every week`
   becomes a task with a due date, time, tag, list, priority, estimate and repeat rule

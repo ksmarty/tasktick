@@ -333,6 +333,19 @@ export function TaskEditorSheet({ open, onOpenChange, task, onSaved }: TaskEdito
   const { toast } = useToast();
   const fullScreen = useMediaQuery('(max-width: 639px)');
 
+  /*
+   * The popup and the full editor write subtasks to the same task. Read the
+   * task back while the editor is open so writes made in either surface reach
+   * the subtask list without closing and reopening the sheet. The prop stays
+   * the first paint and the fallback if the read fails.
+   */
+  const taskDetail = useResource<Task>(
+    open && task?.id ? `/api/tasks/${task.id}` : null,
+    undefined,
+    { revalidateOnFocus: false, revalidateOnReconnect: false },
+  );
+  const activeTask = task ? (taskDetail.data ?? task) : null;
+
   const [draft, setDraft] = useState<TaskPatch>({});
   /**
    * Whether the draft holds an edit the server has not acknowledged yet.
@@ -376,9 +389,13 @@ export function TaskEditorSheet({ open, onOpenChange, task, onSaved }: TaskEdito
     setDateOpen(false);
     setSaveError(null);
     setManageLists(false);
-    setSubtasksOpen((task?.subtasks?.length ?? 0) > 0);
+    setSubtasksOpen((activeTask?.subtasks?.length ?? 0) > 0);
     blocked.current = false;
   }, [task?.id, open]);
+
+  useEffect(() => {
+    if (open && (activeTask?.subtasks?.length ?? 0) > 0) setSubtasksOpen(true);
+  }, [open, activeTask?.subtasks?.length]);
 
   // The snackbar's `autoHideDuration`, kept: an inline error that never leaves
   // would outlive the mistake it reports.
@@ -519,7 +536,7 @@ export function TaskEditorSheet({ open, onOpenChange, task, onSaved }: TaskEdito
   // start or a zero duration leaves the field blank rather than inventing one.
   const endTime = dueTime && estimateMinutes > 0 ? addMinutesToTime(dueTime, estimateMinutes) : '';
   const isPinned = draft.isPinned ?? task?.isPinned ?? false;
-  const subtasks = task?.subtasks ?? [];
+  const subtasks = activeTask?.subtasks ?? [];
 
   const activeList = lists.find((list) => list.id === listId) ?? null;
   const selectedTags = tags.filter((tag) => tagIds.includes(tag.id));

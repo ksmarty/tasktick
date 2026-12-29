@@ -33,6 +33,10 @@ export interface SubTaskListProps {
   onDelete: (subtask: SubTask) => void;
   onAdd: (title: string) => void | Promise<void>;
   disabled?: boolean;
+  /** Tighter rows for the detail popup, which already supplies its own padding. */
+  compact?: boolean;
+  /** Hide the trailing done/total counter where the list is already summarized elsewhere. */
+  showProgress?: boolean;
 }
 
 /**
@@ -52,6 +56,8 @@ export function SubTaskList({
   onDelete,
   onAdd,
   disabled = false,
+  compact = false,
+  showProgress = true,
 }: SubTaskListProps) {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
@@ -71,11 +77,18 @@ export function SubTaskList({
   return (
     <div className="flex flex-col">
       {subtasks.length ? (
-        <ul className="overflow-hidden rounded-xl bg-card text-card-foreground">
+        <ul className="overflow-hidden">
           {subtasks.map((subtask) => {
             const completed = subtask.status === 'completed';
             return (
-              <li key={subtask.id} className="flex min-h-11 items-center gap-2 pr-1 pl-3 border border-transparent">
+              <li
+                key={subtask.id}
+                className={cn(
+                  compact
+                    ? 'flex min-h-9 items-center gap-2 pr-0 pl-0 border border-transparent'
+                    : 'flex min-h-11 items-center gap-2 pr-1 pl-3 border border-transparent',
+                )}
+              >
                 <Checkbox
                   checked={completed}
                   disabled={disabled}
@@ -124,7 +137,13 @@ export function SubTaskList({
       ) : null}
 
       {adding ? (
-        <div className="mt-2 flex min-h-11 items-center gap-2 px-3 border border-transparent">
+        <div
+          className={cn(
+            compact
+              ? 'mt-1 flex min-h-9 items-center gap-2 px-0 border border-transparent'
+              : 'mt-2 flex min-h-11 items-center gap-2 px-3 border border-transparent',
+          )}
+        >
           <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground" aria-hidden>
             <PlusIcon className="size-5" />
           </span>
@@ -156,15 +175,17 @@ export function SubTaskList({
           disabled={disabled}
           onClick={() => setAdding(true)}
           className={cn(
-            'min-h-11 w-full justify-start gap-2 rounded-lg px-3 text-primary hover:text-primary border border-transparent',
-            subtasks.length ? 'mt-2' : null,
+            compact
+              ? 'min-h-9 w-full justify-start gap-2 rounded-lg px-0 text-primary hover:text-primary border border-transparent'
+              : 'min-h-11 w-full justify-start gap-2 rounded-lg px-3 text-primary hover:text-primary border border-transparent',
+            subtasks.length ? (compact ? 'mt-1' : 'mt-2') : null,
           )}
         >
           <span aria-hidden>
             <PlusIcon className="size-5" />
           </span>
           Add subtask
-          {subtasks.length ? (
+          {showProgress && subtasks.length ? (
             <span className="ml-auto text-xs text-muted-foreground">
               {done}/{subtasks.length} done
             </span>

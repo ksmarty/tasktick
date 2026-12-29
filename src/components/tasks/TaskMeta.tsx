@@ -162,7 +162,7 @@ export function TaskGlyphs({ task, className }: TaskGlyphsProps) {
       ) : null}
 
       {subtasks.length ? (
-        <span className="inline-flex shrink-0 items-center gap-0.5 tabular-nums">
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-xs leading-5 tabular-nums">
           <Half1Icon className={META_GLYPH} aria-hidden />
           {doneSubtasks}/{subtasks.length}
           <span className="sr-only">subtasks done</span>

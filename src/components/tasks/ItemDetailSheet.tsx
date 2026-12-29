@@ -100,6 +100,7 @@ import { GlobeIcon } from '@svg-animated-icons/react/globe';
 import { InfoCircledIcon } from '@svg-animated-icons/react/info-circled';
 import { LightningBoltIcon } from '@svg-animated-icons/react/lightning-bolt';
 import { Link1Icon } from '@svg-animated-icons/react/link-1';
+import { ListBulletIcon } from '@svg-animated-icons/react/list-bullet';
 import { LoopIcon } from '@svg-animated-icons/react/loop';
 import { Pencil1Icon } from '@svg-animated-icons/react/pencil-1';
 import { PeopleIcon } from '@svg-animated-icons/react/people';
@@ -110,7 +111,6 @@ import { Drawer } from '@/components/godui/drawer';
 import { useToast } from '@/components/app/Toast';
 import { AttachmentsSection } from '@/components/attachments/AttachmentsSection';
 import { Button } from '@/components/ui/button';
-import { Switch } from '@/components/ui/switch';
 import { accentHex } from '@/lib/colors';
 import { formatDateTime, formatTime, humanDuration, relativeDayLabel, toDateOnly } from '@/lib/dates';
 import { linkify } from '@/lib/linkify';
@@ -480,7 +480,7 @@ function TaskDetails({
   zone,
   timeFormat,
   readOnly,
-  open,
+  showSubtasks,
 }: {
   task: Task;
   listName: string | null;
@@ -488,23 +488,17 @@ function TaskDetails({
   zone: string;
   timeFormat: '12h' | '24h';
   readOnly: boolean;
-  open: boolean;
+  showSubtasks: boolean;
 }) {
   const actions = useTaskActions(zone);
   const { toast } = useToast();
-  const [subtasksOpen, setSubtasksOpen] = useState<boolean | null>(null);
   const due = dueLabel(task, zone, timeFormat);
   const tags = task.tags ?? [];
   const subtasks = task.subtasks ?? [];
-  const showSubtasks = subtasksOpen ?? subtasks.length > 0;
   const reminders = task.reminders ?? [];
   const start = taskStartLabel(task, zone, timeFormat);
   const repeats = recurrenceText(task.recurrenceRule, task.recurrenceMode);
   const status = taskStatusLabel(task.status);
-
-  useEffect(() => {
-    setSubtasksOpen(null);
-  }, [task.id, open]);
 
   const toggleSubtask = (subtask: SubTask) => {
     const wasCompleted = subtask.status === 'completed';
@@ -640,39 +634,24 @@ function TaskDetails({
             </ul>
           </Block>
         ) : null
-      ) : (
-        <div className="flex flex-col gap-2">
-          <div className="flex min-h-11 items-center gap-3">
-            <span className="text-sm text-muted-foreground">Subtasks</span>
-            <label htmlFor={`task-subtasks-${task.id}`} className="ml-auto text-sm text-muted-foreground">
-              Has subtasks
-            </label>
-            <Switch
-              id={`task-subtasks-${task.id}`}
-              aria-label="Has subtasks"
-              size="sm"
-              checked={showSubtasks}
-              onCheckedChange={setSubtasksOpen}
-            />
-          </div>
-          {showSubtasks ? (
-            <SubTaskList
-              subtasks={subtasks}
-              disabled={!actions.online}
-              onToggle={toggleSubtask}
-              onRename={(subtask, nextTitle) => {
-                void actions.patch(subtask.id, { title: nextTitle });
-              }}
-              onDelete={(subtask) => {
-                void actions.remove(subtask.id);
-              }}
-              onAdd={async (nextTitle) => {
-                await actions.create({ title: nextTitle, parentId: task.id, listId: task.listId });
-              }}
-            />
-          ) : null}
-        </div>
-      )}
+      ) : showSubtasks ? (
+        <SubTaskList
+          compact
+          showProgress={false}
+          subtasks={subtasks}
+          disabled={!actions.online}
+          onToggle={toggleSubtask}
+          onRename={(subtask, nextTitle) => {
+            void actions.patch(subtask.id, { title: nextTitle });
+          }}
+          onDelete={(subtask) => {
+            void actions.remove(subtask.id);
+          }}
+          onAdd={async (nextTitle) => {
+            await actions.create({ title: nextTitle, parentId: task.id, listId: task.listId });
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -861,6 +840,14 @@ export function ItemDetailSheet({
   });
   const activeTask = task ? (taskDetail.data ?? task) : null;
   const title = activeTask?.title ?? item?.title ?? '';
+  const [subtasksOpen, setSubtasksOpen] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    setSubtasksOpen(null);
+  }, [task?.id, open]);
+
+  const liveSubtasks = activeTask?.subtasks ?? [];
+  const showSubtasks = subtasksOpen ?? liveSubtasks.length > 0;
 
   /*
    * The full event record, for the fields the projected `CalendarItem` does not
@@ -901,25 +888,40 @@ export function ItemDetailSheet({
       side="bottom"
       title={title}
       /*
-       * The one action, in the sheet's own chrome rather than its body. `ghost`
-       * keeps it from reading as a primary action — the sheet's job is to show
-       * the item — and the negative insets pull the icon back onto the panel's
-       * own padding so it lines up with the trailing edge of every value below
-       * it. A read-only item simply has no action, which is the same absence as
-       * before, just in a different corner.
+       * The sheet's actions live in its own chrome rather than its body. The
+       * subtask toggle sits immediately left of Edit so the popup can reveal the
+       * inline subtask list without turning a field into a switch. `ghost` keeps
+       * both quiet — the sheet's job is to show the item — and the Edit button's
+       * negative insets pull it back onto the panel's trailing padding. A
+       * read-only item has no actions at all.
        */
       titleAction={
         isReadOnly ? undefined : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label="Edit"
-            className="-mt-1 -mr-2 size-9 rounded-full text-muted-foreground hover:text-foreground"
-            onClick={onEdit}
-          >
-            <Pencil1Icon className="size-4" disableHover />
-          </Button>
+          <div className="flex items-center">
+            {task ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Has subtasks"
+                aria-pressed={showSubtasks}
+                className="-mt-1 size-9 rounded-full text-muted-foreground hover:text-foreground"
+                onClick={() => setSubtasksOpen(!showSubtasks)}
+              >
+                <ListBulletIcon className="size-4" disableHover />
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Edit"
+              className="-mt-1 -mr-2 size-9 rounded-full text-muted-foreground hover:text-foreground"
+              onClick={onEdit}
+            >
+              <Pencil1Icon className="size-4" disableHover />
+            </Button>
+          </div>
         )
       }
       className="p-0 px-card pt-card"
@@ -934,7 +936,7 @@ export function ItemDetailSheet({
               zone={zone}
               timeFormat={timeFormat}
               readOnly={isReadOnly}
-              open={open}
+              showSubtasks={showSubtasks}
             />
           ) : null}
           {event ? (

@@ -419,6 +419,40 @@ function refreshMounted(prefix: string | readonly string[]): void {
   }
 }
 
+/**
+ * Applies a mutation result to cached reads without waiting for a refetch.
+ *
+ * `invalidate()` is deliberately asynchronous: it waits for the service worker's
+ * acknowledgement before refetching, and in development there is no worker at
+ * all. A write that only becomes visible after that round trip leaves two
+ * mounted views of the same task disagreeing for a second or more. This lets a
+ * mutation merge its returned body into matching cached entries synchronously,
+ * bumping `version` so an older in-flight read cannot overwrite the fresh value.
+ *
+ * Only entries that already exist and hold data are touched; `undefined` or the
+ * same reference from the updater means "leave this entry alone".
+ */
+export function writeCached(
+  prefix: string | readonly string[],
+  updater: (current: unknown, key: string) => unknown,
+): void {
+  const prefixes = typeof prefix === 'string' ? [prefix] : prefix;
+  for (const key of [...cache.keys()]) {
+    if (!prefixes.some((candidate) => matchesPrefix(key, candidate))) continue;
+    const entry = getEntry(key);
+    if (entry.data === undefined) continue;
+    const next = updater(entry.data, key);
+    if (next === undefined || next === entry.data) continue;
+    setEntry(key, {
+      data: next,
+      error: null,
+      isLoading: false,
+      loadedAt: Date.now(),
+      version: entry.version + 1,
+    });
+  }
+}
+
 /** Drops a cached entry entirely (e.g. after a delete). */
 export function forget(key: string): void {
   cache.delete(key);

@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 describe('subtask roll-up and undo', () => {
-  it('completes the parent only when the last subtask is done, and undo reopens it', async () => {
+  it('keeps the parent open when the last subtask is completed, and reopens it when undone', async () => {
     const { userId } = await seedAccount();
     const parent = await createTask(userId, { title: 'Trip' }, ZONE);
     const first = await createTask(userId, { title: 'Book flight', parentId: parent.id }, ZONE);
@@ -33,9 +33,13 @@ describe('subtask roll-up and undo', () => {
     expect((await getTask(userId, parent.id))?.status).toBe('todo');
 
     await completeTask(userId, second.id, ZONE);
-    const done = await getTask(userId, parent.id);
-    expect(done?.status).toBe('completed');
-    expect(done?.completedAtMs).not.toBeNull();
+    const stillOpen = await getTask(userId, parent.id);
+    expect(stillOpen?.status).toBe('todo');
+    expect(stillOpen?.completedAtMs).toBeNull();
+
+    // The parent only finishes when its own checkbox is checked.
+    await completeTask(userId, parent.id, ZONE);
+    expect((await getTask(userId, parent.id))?.status).toBe('completed');
 
     await uncompleteTask(userId, first.id);
     const reopened = await getTask(userId, parent.id);
@@ -48,6 +52,7 @@ describe('subtask roll-up and undo', () => {
     const parent = await createTask(userId, { title: 'Trip' }, ZONE);
     const only = await createTask(userId, { title: 'Book flight', parentId: parent.id }, ZONE);
     await completeTask(userId, only.id, ZONE);
+    await completeTask(userId, parent.id, ZONE);
     expect((await getTask(userId, parent.id))?.status).toBe('completed');
 
     await createTask(userId, { title: 'Pack bag', parentId: parent.id }, ZONE);
@@ -56,12 +61,13 @@ describe('subtask roll-up and undo', () => {
     expect(reopened?.subtasks).toHaveLength(2);
   });
 
-  it('uncompleting an already-completed parent via its last subtask records one completion', async () => {
+  it('uncompleting a subtask leaves the parent open and does not auto-complete it', async () => {
     const { userId } = await seedAccount();
     const parent = await createTask(userId, { title: 'Trip' }, ZONE);
     const only = await createTask(userId, { title: 'Book flight', parentId: parent.id }, ZONE);
 
     await completeTask(userId, only.id, ZONE);
+    expect((await getTask(userId, parent.id))?.status).toBe('todo');
     await uncompleteTask(userId, only.id);
     expect((await getTask(userId, only.id))?.status).toBe('todo');
     expect((await getTask(userId, parent.id))?.status).toBe('todo');

@@ -973,7 +973,11 @@ export async function uncompleteTask(userId: string, id: string): Promise<Task |
   return task;
 }
 
-/** A parent is complete only when every one of its subtasks is. */
+/**
+ * Keeps a finished parent open until the parent itself is checked off: finishing
+ * its last subtask must not mark the whole task done. An incomplete child still
+ * reopens a parent that was completed directly.
+ */
 async function refreshParentStatus(userId: string, parentId: string): Promise<void> {
   const db = getDb();
   const children = await db
@@ -984,10 +988,12 @@ async function refreshParentStatus(userId: string, parentId: string): Promise<vo
   if (!children.length) return;
 
   const allDone = children.every((c) => c.status === 'completed');
+  if (allDone) return;
+
   await db
     .update(tasks)
-    .set({ status: allDone ? 'completed' : 'todo', completedAtMs: allDone ? isoNow() : null, updatedAt: isoNow() })
-    .where(and(eq(tasks.id, parentId), eq(tasks.userId, userId)));
+    .set({ status: 'todo', completedAtMs: null, updatedAt: isoNow() })
+    .where(and(eq(tasks.id, parentId), eq(tasks.userId, userId), eq(tasks.status, 'completed')));
 }
 
 /**
