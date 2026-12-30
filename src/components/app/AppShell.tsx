@@ -74,6 +74,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { accentHex } from '@/lib/colors';
 import { whenScopeReady } from '@/lib/session-scope';
 import { useResource } from '@/lib/store';
+import { useDeviceTimezoneSync } from '@/components/app/useDeviceTimezoneSync';
 import { cn } from '@/lib/utils';
 import type { BootstrapPayload } from '@/lib/view-types';
 import { DemoModeBanner } from '@/components/settings/DemoModeCard';
@@ -185,6 +186,7 @@ export function AppShell({
   const router = useRouter();
 
   const { data, isInitialLoading } = useResource<BootstrapPayload>('/api/bootstrap');
+  useDeviceTimezoneSync(data?.settings.timezone);
 
   /* The destinations the band and the rail show. */
   const tabs = APP_TABS;

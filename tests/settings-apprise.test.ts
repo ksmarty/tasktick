@@ -169,4 +169,32 @@ describe('deliverUserNotification', () => {
     );
     expect(outcome.apprise.delivered).toBe(true);
   });
+
+  it('keeps Apprise and skips only Web Push when Home Assistant already handled the phone notification', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => new Response('{}', { status: 200 }));
+    let pushCalls = 0;
+    const outcome = await deliverUserNotification(
+      'user-1',
+      { title: 'a', body: 'b' },
+      {
+        fetchImpl,
+        getConfig: async () => CONFIG,
+        sendPush: async () => {
+          pushCalls += 1;
+          return { attempted: true, delivered: 1, pruned: 0, failed: 0 };
+        },
+      },
+      { webPush: false },
+    );
+    expect(calls).toHaveLength(1);
+    expect(outcome.apprise.delivered).toBe(true);
+    expect(pushCalls).toBe(0);
+    expect(outcome.push).toEqual({
+      attempted: false,
+      delivered: 0,
+      pruned: 0,
+      failed: 0,
+      error: 'skipped-after-home-assistant',
+    });
+  });
 });

@@ -131,7 +131,7 @@ Nextcloud. See [Calendar sync](#calendar-sync).
   fallback, update-on-reload prompt
 - **Web Push** reminders (iOS 16.4+ once installed)
 - Full dark mode using Apple's separately-tuned dark palette, not an inversion
-- Configurable accent colour, week start, timezone, 12/24-hour clock
+- Configurable accent colour, week start and 12/24-hour clock; the timezone follows the device automatically
 - Global search, keyboard shortcuts, CSV-free JSON export and ICS export
 - **File attachments** on tasks and events (25 MB each, stored on the data
   volume) with an in-place preview for images, PDFs and text. A PDF is rendered
@@ -425,6 +425,15 @@ disabled — which is the failure this avoids.
   site data.
 - **The toggle is on but nothing arrives** — check `VAPID_SUBJECT` is a real
   contact address, then look at the server logs for the push service's response.
+
+#### Apprise and Home Assistant are additive
+
+A reminder goes to every destination the account has configured. When Home
+Assistant accepts a reminder it owns the phone notification, so TaskTick's own
+Web Push stays out of that one to avoid a duplicate — but a separately configured
+Apprise endpoint still sends. That is what carries the reminder to Matrix and the
+other gateway targets. An account whose only destination is Home Assistant is
+still included in the sweep.
 
 #### A reminder tapped on an iPhone opens a browser
 

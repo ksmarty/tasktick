@@ -20,7 +20,7 @@ import { createCalendar, createEvent, updateCalendar } from '@/server/repos/cale
 import { createHabit, checkIn } from '@/server/repos/habits';
 import { getSettings, updateSettings } from '@/server/repos/settings';
 import { createTask } from '@/server/repos/tasks';
-import type { NotificationPayload } from '@/server/services/notifications';
+import type { NotificationDeliveryOptions, NotificationPayload } from '@/server/services/notifications';
 import {
   REMINDER_GRACE_MS,
   isDue,
@@ -42,10 +42,13 @@ let userId: string;
 /** Records what a sweep would have delivered, in order. */
 function recorder() {
   const sent: NotificationPayload[] = [];
+  const options: (NotificationDeliveryOptions | undefined)[] = [];
   return {
     sent,
-    deliver: async (_userId: string, payload: NotificationPayload) => {
+    options,
+    deliver: async (_userId: string, payload: NotificationPayload, opts?: NotificationDeliveryOptions) => {
       sent.push(payload);
+      options.push(opts);
     },
   };
 }
@@ -473,7 +476,7 @@ describe('delivery through Home Assistant', () => {
     };
   }
 
-  it('posts to the registered webhook instead of the app’s own push', async () => {
+  it('posts to the registered webhook and still sends configured Apprise, without the app’s own push', async () => {
     await createHabit(userId, { name: 'Stretch', frequency: 'daily', reminders: [NOON_MINUTE] }, ZONE);
     await registerHaDelivery(userId, 'https://ha.example.test/api/webhook/secret', NOON);
     const rec = recorder();
@@ -481,10 +484,25 @@ describe('delivery through Home Assistant', () => {
 
     await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
 
-    // The same reminder from Home Assistant carries a button that completes it
-    // and arrives on a phone that is awake, so the app's own push stays out of it.
+    // Home Assistant owns the phone notification once it accepts, so the app's
+    // own Web Push stays out of it. A separately configured Apprise endpoint is
+    // still delivered: the two destinations are additive settings.
     expect(ha.posted.map((entry) => entry.url)).toEqual(['https://ha.example.test/api/webhook/secret']);
-    expect(rec.sent).toEqual([]);
+    expect(rec.sent.map((payload) => payload.title)).toEqual(['Stretch']);
+    expect(rec.options).toEqual([{ webPush: false }]);
+  });
+
+  it('includes an account whose only destination is Home Assistant', async () => {
+    await updateSettings(userId, { appriseUrl: null, appriseKey: '' });
+    await createHabit(userId, { name: 'Stretch', frequency: 'daily', reminders: [NOON_MINUTE] }, ZONE);
+    await registerHaDelivery(userId, 'https://ha.example.test/api/webhook/secret', NOON);
+    const rec = recorder();
+    const ha = haRecorder();
+
+    await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
+
+    expect(ha.posted.map((entry) => entry.payload.title)).toEqual(['Stretch']);
+    expect(rec.options).toEqual([{ webPush: false }]);
   });
 
   it('sends the app’s own payload, so both transports say the same thing', async () => {
@@ -549,6 +567,7 @@ describe('delivery through Home Assistant', () => {
     // notification, never a lost one.
     expect(ha.posted).toHaveLength(1);
     expect(rec.sent.map((payload) => payload.title)).toEqual(['Stretch']);
+    expect(rec.options).toEqual([undefined]);
 
     // The fallback is the app's own push, opened inside an app that is already
     // signed in, so it keeps the plain path: no credential goes to the push

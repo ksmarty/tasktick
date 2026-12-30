@@ -72,7 +72,7 @@ export async function claimDispatch(input: {
  * `notificationsEnabled` is the master switch, and it is honoured here rather
  * than at the send site so that a muted account costs nothing per tick.
  */
-export async function notificationRecipients(): Promise<NotificationRecipient[]> {
+export async function notificationRecipients(haUserIds: ReadonlySet<string> = new Set()): Promise<NotificationRecipient[]> {
   const db = getDb();
   const rows = await db
     .select({
@@ -89,7 +89,12 @@ export async function notificationRecipients(): Promise<NotificationRecipient[]>
   const pushUsers = new Set(subscribed.map((row) => row.userId));
 
   return rows
-    .filter((row) => pushUsers.has(row.userId) || ((row.appriseUrl ?? '').trim().length > 0 && row.appriseKey.length > 0))
+    .filter(
+      (row) =>
+        haUserIds.has(row.userId) ||
+        pushUsers.has(row.userId) ||
+        ((row.appriseUrl ?? '').trim().length > 0 && row.appriseKey.length > 0),
+    )
     .map((row) => ({ userId: row.userId, zone: row.zone, weekStartsOn: row.weekStartsOn }));
 }
 

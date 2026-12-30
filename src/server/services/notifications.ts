@@ -172,6 +172,17 @@ export async function sendApprise(
  * per-channel outcome, so a caller can log what actually happened rather than
  * guessing from "it did not throw".
  */
+/** Choices for one fan-out that has already handled a leg elsewhere. */
+export interface NotificationDeliveryOptions {
+  /**
+   * False when the Home Assistant leg accepted the notification and already
+   * owns the installed app's notification. Apprise still runs, because Matrix
+   * and the other gateway targets are separate destinations, not duplicates of
+   * the phone notification Home Assistant just posted.
+   */
+  webPush?: boolean;
+}
+
 export async function deliverUserNotification(
   userId: string,
   payload: NotificationPayload,
@@ -180,6 +191,7 @@ export async function deliverUserNotification(
     getConfig?: (userId: string) => Promise<AppriseConfig | null>;
     sendPush?: typeof sendWebPush;
   } = {},
+  options: NotificationDeliveryOptions = {},
 ): Promise<{ apprise: AppriseDelivery; push: WebPushDelivery }> {
   const config = await (deps.getConfig ?? getAppriseConfig)(userId).catch(() => null);
   const apprise = config
@@ -190,15 +202,18 @@ export async function deliverUserNotification(
     console.warn(`[notify] Apprise delivery failed for user ${userId}: ${apprise.error ?? 'unknown error'}`);
   }
 
-  const push = await (deps.sendPush ?? sendWebPush)(userId, payload).catch(
-    (error: unknown): WebPushDelivery => ({
-      attempted: false,
-      delivered: 0,
-      pruned: 0,
-      failed: 0,
-      error: error instanceof Error ? error.message : 'push transport threw',
-    }),
-  );
+  const push =
+    options.webPush === false
+      ? { attempted: false, delivered: 0, pruned: 0, failed: 0, error: 'skipped-after-home-assistant' }
+      : await (deps.sendPush ?? sendWebPush)(userId, payload).catch(
+          (error: unknown): WebPushDelivery => ({
+            attempted: false,
+            delivered: 0,
+            pruned: 0,
+            failed: 0,
+            error: error instanceof Error ? error.message : 'push transport threw',
+          }),
+        );
 
   return { apprise, push };
 }

@@ -17,7 +17,7 @@ export { SectionLink, type SectionLinkProps } from './SectionLink';
 export { AccountSettings, type AccountSettingsProps } from './AccountSettings';
 export { AppearanceSettings } from './AppearanceSettings';
 export { MotionSettings } from './MotionSettings';
-export { DateTimeSettings, listTimeZones, type DateTimeSettingsProps } from './DateTimeSettings';
+export { DateTimeSettings, type DateTimeSettingsProps } from './DateTimeSettings';
 export { FocusSettings, type FocusSettingsProps } from './FocusSettings';
 export { CalDavAccountRow, syncResultSummary, type CalDavAccountRowProps } from './CalDavAccountRow';
 export { CalDavAccountSheet, type CalDavAccountSheetProps } from './CalDavAccountSheet';

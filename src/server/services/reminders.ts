@@ -55,7 +55,7 @@ import { expandedEventsInRange, type ExpandedEvent } from './calendar-items';
 import { freshHaDeliveries, type HaDeliveryTarget } from './ha-delivery';
 import { sendToHomeAssistant, type HaPushDelivery } from './ha-push';
 import { signReminderLink } from '../reminder-link';
-import { deliverUserNotification, type NotificationPayload } from './notifications';
+import { deliverUserNotification, type NotificationDeliveryOptions, type NotificationPayload } from './notifications';
 
 /**
  * How late a reminder may be and still be worth sending.
@@ -204,7 +204,7 @@ export interface DispatchCounts {
 
 /** Injectable seams. The default deliverer is the real Apprise + Web Push fan-out. */
 export interface ReminderDeps {
-  deliver?: (userId: string, payload: NotificationPayload) => Promise<unknown>;
+  deliver?: (userId: string, payload: NotificationPayload, options?: NotificationDeliveryOptions) => Promise<unknown>;
   /**
    * The Home Assistant leg, injectable so a test can watch the POST without a
    * network. Nothing else about the transport is stubbed: routing, the fallback
@@ -218,9 +218,10 @@ export interface ReminderDeps {
  *
  * With no registration this *is* the fallback, so an account without Home
  * Assistant keeps exactly the call path it had before. With one, the POST goes
- * first and the fallback follows only when Home Assistant did not take the
- * reminder — a 404 from a webhook the integration has since removed, a 5xx from
- * its own delivery failing, or no answer at all.
+ * first. Home Assistant acceptance suppresses only the app's own Web Push:
+ * the fallback still runs with `webPush: false` so configured Apprise targets
+ * such as Matrix receive the reminder too. When Home Assistant refuses the
+ * reminder the fallback runs in full, Web Push included.
  *
  * The fallback is awaited rather than fired and forgotten: `deliverQuietly` reads
  * its outcome to count the reminder as sent or failed, and a fallback that is
@@ -247,7 +248,10 @@ function routeDelivery(
     const tapped =
       payload.url?.startsWith('/') === true ? { ...payload, url: signReminderLink(payload.url, userId) } : payload;
     const delivery = await push(target.webhookUrl, tapped);
-    if (delivery.delivered) return;
+    if (delivery.delivered) {
+      await fallback(userId, payload, { webPush: false });
+      return;
+    }
     console.warn(
       `[reminder] Home Assistant did not take the reminder for ${userId}: ${delivery.error ?? 'unknown error'}; falling back`,
     );
@@ -394,18 +398,19 @@ export async function dispatchRemindersForUser(
  * periodic job that owns the table.
  */
 export async function runReminderSweep(nowMs: Millis = Date.now(), deps: ReminderDeps = {}): Promise<DispatchCounts> {
-  const fallback = deps.deliver ?? ((userId: string, payload: NotificationPayload) => deliverUserNotification(userId, payload));
+  const fallback =
+    deps.deliver ??
+    ((userId: string, payload: NotificationPayload, options?: NotificationDeliveryOptions) =>
+      deliverUserNotification(userId, payload, {}, options));
   const push = deps.pushToHomeAssistant ?? sendToHomeAssistant;
   const total: DispatchCounts = { sent: 0, skipped: 0, failed: 0 };
 
-  const recipients = await notificationRecipients();
   /*
-   * One read for the whole tick: where a Home Assistant wants this account's
-   * reminders, if anywhere. The sweep is where the choice belongs rather than the
-   * transport, because only the sweep knows both what is due and where it should
-   * go — and the read is one query for every account, not one per account.
+   * Read Home Assistant registrations before recipients: an account whose only
+   * notification destination is Home Assistant must still be in the sweep.
    */
   const homes = await freshHaDeliveries(nowMs);
+  const recipients = await notificationRecipients(new Set(homes.keys()));
   for (const recipient of recipients) {
     try {
       const deliver = routeDelivery(homes.get(recipient.userId) ?? null, fallback, push);
