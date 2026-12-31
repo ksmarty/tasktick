@@ -231,8 +231,13 @@ function routeDelivery(
   target: HaDeliveryTarget | null,
   fallback: NonNullable<ReminderDeps['deliver']>,
   push: (webhookUrl: string, payload: NotificationPayload) => Promise<HaPushDelivery>,
+  options: NotificationDeliveryOptions,
 ): NonNullable<ReminderDeps['deliver']> {
-  if (!target) return fallback;
+  if (!target) {
+    return async (userId, payload) => {
+      await fallback(userId, payload, options);
+    };
+  }
 
   return async (userId, payload) => {
     /*
@@ -249,13 +254,16 @@ function routeDelivery(
       payload.url?.startsWith('/') === true ? { ...payload, url: signReminderLink(payload.url, userId) } : payload;
     const delivery = await push(target.webhookUrl, tapped);
     if (delivery.delivered) {
-      await fallback(userId, payload, { webPush: false });
+      await fallback(userId, payload, { apprise: options.apprise, webPush: false });
       return;
     }
     console.warn(
       `[reminder] Home Assistant did not take the reminder for ${userId}: ${delivery.error ?? 'unknown error'}; falling back`,
     );
-    await fallback(userId, payload);
+    if (!options.apprise && !options.webPush) {
+      throw new Error(`Home Assistant delivery failed and no other method is enabled: ${delivery.error ?? 'unknown error'}`);
+    }
+    await fallback(userId, payload, options);
   };
 }
 
@@ -413,7 +421,9 @@ export async function runReminderSweep(nowMs: Millis = Date.now(), deps: Reminde
   const recipients = await notificationRecipients(new Set(homes.keys()));
   for (const recipient of recipients) {
     try {
-      const deliver = routeDelivery(homes.get(recipient.userId) ?? null, fallback, push);
+      const target = recipient.homeAssistant ? (homes.get(recipient.userId) ?? null) : null;
+      const options: NotificationDeliveryOptions = { apprise: recipient.apprise, webPush: recipient.push };
+      const deliver = routeDelivery(target, fallback, push, options);
       const counts = await dispatchRemindersForUser(
         recipient.userId,
         recipient.zone,

@@ -18,7 +18,7 @@ import { getDb } from '@/server/db';
 import { reminderDispatches, taskReminders, user } from '@/server/db/schema';
 import { createCalendar, createEvent, updateCalendar } from '@/server/repos/calendars';
 import { createHabit, checkIn } from '@/server/repos/habits';
-import { getSettings, updateSettings } from '@/server/repos/settings';
+import { getSettings, savePushSubscription, updateSettings } from '@/server/repos/settings';
 import { createTask } from '@/server/repos/tasks';
 import type { NotificationDeliveryOptions, NotificationPayload } from '@/server/services/notifications';
 import {
@@ -489,7 +489,7 @@ describe('delivery through Home Assistant', () => {
     // still delivered: the two destinations are additive settings.
     expect(ha.posted.map((entry) => entry.url)).toEqual(['https://ha.example.test/api/webhook/secret']);
     expect(rec.sent.map((payload) => payload.title)).toEqual(['Stretch']);
-    expect(rec.options).toEqual([{ webPush: false }]);
+    expect(rec.options).toEqual([{ apprise: true, webPush: false }]);
   });
 
   it('includes an account whose only destination is Home Assistant', async () => {
@@ -502,7 +502,7 @@ describe('delivery through Home Assistant', () => {
     await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
 
     expect(ha.posted.map((entry) => entry.payload.title)).toEqual(['Stretch']);
-    expect(rec.options).toEqual([{ webPush: false }]);
+    expect(rec.options).toEqual([{ apprise: false, webPush: false }]);
   });
 
   it('sends the app’s own payload, so both transports say the same thing', async () => {
@@ -555,7 +555,7 @@ describe('delivery through Home Assistant', () => {
     expect(row.sent).toBe(true);
   });
 
-  it('falls back to the app’s push when Home Assistant will not take it', async () => {
+  it('falls back to configured app delivery when Home Assistant will not take it', async () => {
     await createHabit(userId, { name: 'Stretch', frequency: 'daily', reminders: [NOON_MINUTE] }, ZONE);
     await registerHaDelivery(userId, 'https://ha.example.test/api/webhook/secret', NOON);
     const rec = recorder();
@@ -564,14 +564,13 @@ describe('delivery through Home Assistant', () => {
     await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
 
     // A webhook the integration has since removed must cost a slower
-    // notification, never a lost one.
+    // notification, never a lost one: the account's enabled app methods run.
     expect(ha.posted).toHaveLength(1);
     expect(rec.sent.map((payload) => payload.title)).toEqual(['Stretch']);
-    expect(rec.options).toEqual([undefined]);
+    expect(rec.options).toEqual([{ apprise: true, webPush: false }]);
 
-    // The fallback is the app's own push, opened inside an app that is already
-    // signed in, so it keeps the plain path: no credential goes to the push
-    // service for a tap that never leaves the app.
+    // Apprise opens from outside the app, so it keeps the signed link; the
+    // signed-in app's own Web Push would keep the plain path.
     const sent = rec.sent[0]!;
     expect(sent.url?.startsWith(REMINDER_LINK_PATH) ?? false).toBe(false);
     expect(sent.url).toMatch(/^\/habits\?habit=/);
@@ -598,5 +597,84 @@ describe('delivery through Home Assistant', () => {
 
     expect(ha.posted).toEqual([]);
     expect(rec.sent.map((payload) => payload.title)).toEqual(['Stretch']);
+  });
+
+  it('turns Home Assistant off and leaves Apprise as the destination', async () => {
+    await createHabit(userId, { name: 'Stretch', frequency: 'daily', reminders: [NOON_MINUTE] }, ZONE);
+    await registerHaDelivery(userId, 'https://ha.example.test/api/webhook/secret', NOON);
+    await updateSettings(userId, { notifyHomeAssistant: false });
+    const rec = recorder();
+    const ha = haRecorder();
+
+    await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
+
+    expect(ha.posted).toEqual([]);
+    expect(rec.sent.map((payload) => payload.title)).toEqual(['Stretch']);
+    expect(rec.options).toEqual([{ apprise: true, webPush: false }]);
+  });
+
+  it('turns Apprise off while Home Assistant still delivers', async () => {
+    await createHabit(userId, { name: 'Stretch', frequency: 'daily', reminders: [NOON_MINUTE] }, ZONE);
+    await registerHaDelivery(userId, 'https://ha.example.test/api/webhook/secret', NOON);
+    await updateSettings(userId, { notifyApprise: false });
+    const rec = recorder();
+    const ha = haRecorder();
+
+    await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
+
+    expect(ha.posted).toHaveLength(1);
+    expect(rec.options).toEqual([{ apprise: false, webPush: false }]);
+  });
+
+  it('leaves an account alone when every configured method is switched off', async () => {
+    await createHabit(userId, { name: 'Stretch', frequency: 'daily', reminders: [NOON_MINUTE] }, ZONE);
+    await registerHaDelivery(userId, 'https://ha.example.test/api/webhook/secret', NOON);
+    await updateSettings(userId, { appriseUrl: null, appriseKey: '', notifyHomeAssistant: false });
+    const rec = recorder();
+    const ha = haRecorder();
+
+    await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
+
+    expect(ha.posted).toEqual([]);
+    expect(rec.sent).toEqual([]);
+    // Switching a method back on must deliver the still-pending reminder: a
+    // switched-off account is not swept, so it must not have claimed it either.
+    await updateSettings(userId, { notifyHomeAssistant: true });
+    await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
+    expect(ha.posted).toHaveLength(1);
+  });
+
+  it('uses Web Push only when its switch is on and Home Assistant cannot deliver', async () => {
+    await createHabit(userId, { name: 'Stretch', frequency: 'daily', reminders: [NOON_MINUTE] }, ZONE);
+    await registerHaDelivery(userId, 'https://ha.example.test/api/webhook/secret', NOON);
+    await updateSettings(userId, { appriseUrl: null, appriseKey: '' });
+    await savePushSubscription(userId, {
+      endpoint: 'https://push.example.test/sub',
+      keys: { p256dh: 'p256dh-key', auth: 'auth-key' },
+    });
+    const rec = recorder();
+    const ha = haRecorder({ delivered: false, error: 'Home Assistant responded 404' });
+
+    await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
+
+    expect(rec.sent.map((payload) => payload.title)).toEqual(['Stretch']);
+    expect(rec.options).toEqual([{ apprise: false, webPush: true }]);
+  });
+
+  it('fails the delivery instead of calling a switched-off method', async () => {
+    await createHabit(userId, { name: 'Stretch', frequency: 'daily', reminders: [NOON_MINUTE] }, ZONE);
+    await registerHaDelivery(userId, 'https://ha.example.test/api/webhook/secret', NOON);
+    await updateSettings(userId, { appriseUrl: null, appriseKey: '', notifyPush: false });
+    await savePushSubscription(userId, {
+      endpoint: 'https://push.example.test/sub',
+      keys: { p256dh: 'p256dh-key', auth: 'auth-key' },
+    });
+    const rec = recorder();
+    const ha = haRecorder({ delivered: false, error: 'Home Assistant responded 404' });
+
+    const counts = await runReminderSweep(NOON, { deliver: rec.deliver, pushToHomeAssistant: ha.push });
+
+    expect(counts.failed).toBe(1);
+    expect(rec.sent).toEqual([]);
   });
 });

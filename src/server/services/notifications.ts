@@ -174,11 +174,14 @@ export async function sendApprise(
  */
 /** Choices for one fan-out that has already handled a leg elsewhere. */
 export interface NotificationDeliveryOptions {
+  /** False when the user turned Apprise delivery off for reminders. */
+  apprise?: boolean;
   /**
-   * False when the Home Assistant leg accepted the notification and already
-   * owns the installed app's notification. Apprise still runs, because Matrix
-   * and the other gateway targets are separate destinations, not duplicates of
-   * the phone notification Home Assistant just posted.
+   * False when the user switched Push reminders off, or the Home Assistant leg
+   * accepted the notification and already owns the installed app's notification.
+   * Apprise still runs when enabled, because Matrix and the other gateway targets
+   * are separate destinations, not duplicates of the phone notification Home
+   * Assistant just posted.
    */
   webPush?: boolean;
 }
@@ -193,10 +196,13 @@ export async function deliverUserNotification(
   } = {},
   options: NotificationDeliveryOptions = {},
 ): Promise<{ apprise: AppriseDelivery; push: WebPushDelivery }> {
-  const config = await (deps.getConfig ?? getAppriseConfig)(userId).catch(() => null);
-  const apprise = config
-    ? await sendApprise(config, payload, deps.fetchImpl)
-    : ({ attempted: false, delivered: false, error: 'not-configured' } as AppriseDelivery);
+  const config = options.apprise === false ? null : await (deps.getConfig ?? getAppriseConfig)(userId).catch(() => null);
+  const apprise =
+    options.apprise === false
+      ? ({ attempted: false, delivered: false, error: 'disabled' } as AppriseDelivery)
+      : config
+        ? await sendApprise(config, payload, deps.fetchImpl)
+        : ({ attempted: false, delivered: false, error: 'not-configured' } as AppriseDelivery);
 
   if (apprise.attempted && !apprise.delivered) {
     console.warn(`[notify] Apprise delivery failed for user ${userId}: ${apprise.error ?? 'unknown error'}`);
@@ -204,7 +210,7 @@ export async function deliverUserNotification(
 
   const push =
     options.webPush === false
-      ? { attempted: false, delivered: 0, pruned: 0, failed: 0, error: 'skipped-after-home-assistant' }
+      ? { attempted: false, delivered: 0, pruned: 0, failed: 0, error: 'skipped' }
       : await (deps.sendPush ?? sendWebPush)(userId, payload).catch(
           (error: unknown): WebPushDelivery => ({
             attempted: false,

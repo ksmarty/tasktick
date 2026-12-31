@@ -44,6 +44,8 @@ export interface SettingsPayload {
   settings: UserSettings;
   capabilities: Capabilities;
   pushDevices: number;
+  /** True once the Home Assistant integration has registered a delivery webhook. */
+  homeAssistantConfigured: boolean;
 }
 
 /** Response of `GET /api/calendar/items`. */

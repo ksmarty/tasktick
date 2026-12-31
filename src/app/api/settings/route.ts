@@ -2,6 +2,7 @@
 import { ok, parseJson, route } from '@/server/http';
 import { getSettings, updateSettings } from '@/server/repos/settings';
 import { countPushSubscriptions } from '@/server/repos/settings';
+import { haDeliveryRegistration } from '@/server/services/ha-delivery';
 import { updateSettingsSchema } from '@/lib/schemas';
 import { oidcConfigured, pushConfigured } from '@/lib/env';
 
@@ -9,7 +10,11 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export const GET = route(async ({ user }) => {
-  const [settings, pushDevices] = await Promise.all([getSettings(user.id), countPushSubscriptions(user.id)]);
+  const [settings, pushDevices, haRegistration] = await Promise.all([
+    getSettings(user.id),
+    countPushSubscriptions(user.id),
+    haDeliveryRegistration(user.id),
+  ]);
   return ok({
     settings,
     capabilities: {
@@ -21,6 +26,7 @@ export const GET = route(async ({ user }) => {
       vapidPublicKey: process.env.VAPID_PUBLIC_KEY ?? null,
     },
     pushDevices,
+    homeAssistantConfigured: haRegistration !== null,
   });
 });
 

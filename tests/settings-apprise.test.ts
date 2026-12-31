@@ -194,7 +194,27 @@ describe('deliverUserNotification', () => {
       delivered: 0,
       pruned: 0,
       failed: 0,
-      error: 'skipped-after-home-assistant',
+      error: 'skipped',
     });
+  });
+
+  it('skips Apprise entirely when its reminder switch is off', async () => {
+    const { fetchImpl, calls } = fakeFetch(() => new Response('{}', { status: 200 }));
+    let configReads = 0;
+    const outcome = await deliverUserNotification(
+      'user-1',
+      { title: 'a', body: 'b' },
+      {
+        fetchImpl,
+        getConfig: async () => {
+          configReads += 1;
+          return CONFIG;
+        },
+      },
+      { apprise: false },
+    );
+    expect(calls).toHaveLength(0);
+    expect(configReads).toBe(0);
+    expect(outcome.apprise).toEqual({ attempted: false, delivered: false, error: 'disabled' });
   });
 });

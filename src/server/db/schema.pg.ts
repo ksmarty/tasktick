@@ -206,6 +206,10 @@ export const userSettings = pgTable(
     pomodoroAutoStartBreaks: boolean('pomodoro_auto_start_breaks').notNull().default(true),
     /** Push notification master switch. */
     notificationsEnabled: boolean('notifications_enabled').notNull().default(true),
+    /** Per-destination reminder delivery switches. */
+    notifyPush: boolean('notify_push').notNull().default(true),
+    notifyApprise: boolean('notify_apprise').notNull().default(true),
+    notifyHomeAssistant: boolean('notify_home_assistant').notNull().default(true),
     /** Daily agenda digest, `HH:mm` local or null when disabled. */
     dailyDigestAt: text('daily_digest_at'),
     /** Reminder offsets in minutes applied to new tasks, JSON array. */

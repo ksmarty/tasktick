@@ -435,6 +435,12 @@ Apprise endpoint still sends. That is what carries the reminder to Matrix and th
 other gateway targets. An account whose only destination is Home Assistant is
 still included in the sweep.
 
+Each configured method has its own switch under **Settings → Notifications →
+Where reminders go**, so a reminder can stay out of Matrix while still reaching
+Home Assistant, or the reverse. A switched-off method is left out of scheduled
+sweeps without deleting its configuration; the **Send test notification**
+buttons still send on demand.
+
 #### A reminder tapped on an iPhone opens a browser
 
 iOS has no way to hand a link to an installed web app, so a reminder delivered

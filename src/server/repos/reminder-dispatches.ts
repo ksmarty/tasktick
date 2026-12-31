@@ -27,6 +27,10 @@ export interface NotificationRecipient {
   zone: string;
   /** The account's week start, so weekly habit periods are read the same way the habit screen reads them. */
   weekStartsOn: number;
+  /** Effective destination switches: configured AND enabled for this account. */
+  apprise: boolean;
+  push: boolean;
+  homeAssistant: boolean;
 }
 
 /**
@@ -81,6 +85,9 @@ export async function notificationRecipients(haUserIds: ReadonlySet<string> = ne
       weekStartsOn: userSettings.weekStartsOn,
       appriseUrl: userSettings.appriseUrl,
       appriseKey: userSettings.appriseKey,
+      notifyApprise: userSettings.notifyApprise,
+      notifyPush: userSettings.notifyPush,
+      notifyHomeAssistant: userSettings.notifyHomeAssistant,
     })
     .from(userSettings)
     .where(eq(userSettings.notificationsEnabled, true));
@@ -89,13 +96,15 @@ export async function notificationRecipients(haUserIds: ReadonlySet<string> = ne
   const pushUsers = new Set(subscribed.map((row) => row.userId));
 
   return rows
-    .filter(
-      (row) =>
-        haUserIds.has(row.userId) ||
-        pushUsers.has(row.userId) ||
-        ((row.appriseUrl ?? '').trim().length > 0 && row.appriseKey.length > 0),
-    )
-    .map((row) => ({ userId: row.userId, zone: row.zone, weekStartsOn: row.weekStartsOn }));
+    .map((row) => ({
+      userId: row.userId,
+      zone: row.zone,
+      weekStartsOn: row.weekStartsOn,
+      apprise: row.notifyApprise && (row.appriseUrl ?? '').trim().length > 0 && row.appriseKey.length > 0,
+      push: row.notifyPush && pushUsers.has(row.userId),
+      homeAssistant: row.notifyHomeAssistant && haUserIds.has(row.userId),
+    }))
+    .filter((row) => row.apprise || row.push || row.homeAssistant);
 }
 
 /**

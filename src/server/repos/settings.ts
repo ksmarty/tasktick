@@ -31,6 +31,9 @@ export const DEFAULT_SETTINGS: UserSettings = {
   pomodoroLongBreakEvery: 4,
   pomodoroAutoStartBreaks: true,
   notificationsEnabled: true,
+  notifyPush: true,
+  notifyApprise: true,
+  notifyHomeAssistant: true,
   dailyDigestAt: null,
   defaultReminders: [0],
   reducedMotion: 'system',
@@ -62,6 +65,9 @@ function rowToSettings(row: typeof userSettings.$inferSelect): UserSettings {
     pomodoroLongBreakEvery: row.pomodoroLongBreakEvery,
     pomodoroAutoStartBreaks: row.pomodoroAutoStartBreaks,
     notificationsEnabled: row.notificationsEnabled,
+    notifyPush: row.notifyPush,
+    notifyApprise: row.notifyApprise,
+    notifyHomeAssistant: row.notifyHomeAssistant,
     dailyDigestAt: row.dailyDigestAt,
     defaultReminders: row.defaultReminders,
     reducedMotion: asReducedMotion(row.reducedMotion),
@@ -112,6 +118,9 @@ export async function updateSettings(userId: string, input: SettingsUpdate): Pro
   if (input.pomodoroLongBreakEvery !== undefined) patch.pomodoroLongBreakEvery = clamp(input.pomodoroLongBreakEvery, 1, 12);
   if (input.pomodoroAutoStartBreaks !== undefined) patch.pomodoroAutoStartBreaks = input.pomodoroAutoStartBreaks;
   if (input.notificationsEnabled !== undefined) patch.notificationsEnabled = input.notificationsEnabled;
+  if (input.notifyPush !== undefined) patch.notifyPush = input.notifyPush;
+  if (input.notifyApprise !== undefined) patch.notifyApprise = input.notifyApprise;
+  if (input.notifyHomeAssistant !== undefined) patch.notifyHomeAssistant = input.notifyHomeAssistant;
   if (input.dailyDigestAt !== undefined) patch.dailyDigestAt = input.dailyDigestAt;
   if (input.defaultReminders !== undefined) patch.defaultReminders = input.defaultReminders;
   if (input.reducedMotion !== undefined) patch.reducedMotion = input.reducedMotion === 'reduce' ? 'reduce' : 'system';

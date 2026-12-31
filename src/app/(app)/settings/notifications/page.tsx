@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useResource } from '@/lib/store';
 import { NotificationSettings } from '@/components/settings/NotificationSettings';
 import { AppriseSettings } from '@/components/settings/AppriseSettings';
+import { NotificationMethods } from '@/components/settings/NotificationMethods';
 import { SettingsGroup, SettingsRow } from '@/components/settings/SettingsGroup';
 import type { SettingsPayload } from '@/lib/view-types';
 
@@ -29,6 +30,7 @@ export default function NotificationSettingsPage() {
         <>
           <NotificationSettings payload={settings.data} onChanged={() => void settings.refresh()} />
           <AppriseSettings payload={settings.data} onChanged={() => void settings.refresh()} />
+          <NotificationMethods payload={settings.data} onChanged={() => void settings.refresh()} />
           <SettingsGroup
             title="What gets sent"
             footer="Reminders are scheduled from each task's own due date and time. Notifications never include your task notes."
@@ -38,8 +40,8 @@ export default function NotificationSettingsPage() {
                 <span className="block text-sm">Task reminders</span>
                 <span className="block pt-0.5 text-xs text-muted-foreground">
                   {settings.data.settings.notificationsEnabled
-                    ? 'On: due tasks and reminders are pushed to your registered devices.'
-                    : 'Off: nothing is pushed, but reminders still appear in the app.'}
+                    ? 'On: due tasks and reminders are sent through the methods turned on above.'
+                    : 'Off: no reminders are sent, but they still appear in the app.'}
                 </span>
               </span>
             </SettingsRow>

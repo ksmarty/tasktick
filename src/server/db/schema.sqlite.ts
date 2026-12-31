@@ -194,6 +194,10 @@ export const userSettings = sqliteTable(
     pomodoroAutoStartBreaks: integer('pomodoro_auto_start_breaks', { mode: 'boolean' }).notNull().default(true),
     /** Push notification master switch. */
     notificationsEnabled: integer('notifications_enabled', { mode: 'boolean' }).notNull().default(true),
+    /** Per-destination reminder delivery switches. */
+    notifyPush: integer('notify_push', { mode: 'boolean' }).notNull().default(true),
+    notifyApprise: integer('notify_apprise', { mode: 'boolean' }).notNull().default(true),
+    notifyHomeAssistant: integer('notify_home_assistant', { mode: 'boolean' }).notNull().default(true),
     /** Daily agenda digest, `HH:mm` local or null when disabled. */
     dailyDigestAt: text('daily_digest_at'),
     /** Reminder offsets in minutes applied to new tasks, JSON array. */

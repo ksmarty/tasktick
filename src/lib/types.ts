@@ -547,6 +547,12 @@ export interface UserSettings {
   pomodoroLongBreakEvery: number;
   pomodoroAutoStartBreaks: boolean;
   notificationsEnabled: boolean;
+  /** Send reminders through this app's Web Push subscriptions. */
+  notifyPush: boolean;
+  /** Send reminders through the configured Apprise gateway. */
+  notifyApprise: boolean;
+  /** Send reminders through the registered Home Assistant webhook. */
+  notifyHomeAssistant: boolean;
   dailyDigestAt: string | null;
   defaultReminders: number[] | null;
   /** `system` follows the OS; `reduce` forces reduced motion on. */

@@ -27,6 +27,7 @@ export { IcalSubscribeSection } from './IcalSubscribeSection';
 export { IcalSubscriptionDialog } from './IcalSubscriptionDialog';
 export { NotificationSettings, type NotificationSettingsProps } from './NotificationSettings';
 export { AppriseSettings, type AppriseSettingsProps } from './AppriseSettings';
+export { NotificationMethods, type NotificationMethodsProps } from './NotificationMethods';
 export { DataExportCard } from './DataExportCard';
 export { InviteManager } from './InviteManager';
 export { AdminUserTable, type AdminUserTableProps } from './AdminUserTable';
